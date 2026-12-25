@@ -43,6 +43,20 @@ bash scripts/install.sh
 
 Then `frozen init` (creates your vault) and `frozen chat`.
 
+The script puts everything under `~/.frozen-ai`: a private Python venv (so
+newer Ubuntu/Debian don't refuse `pip`), the model, and llama.cpp, which it
+builds from source if `llama-server` isn't installed. That build needs
+`git cmake build-essential` and takes about 3–10 minutes the first time; the
+script tells you the exact `apt`/`dnf`/`pacman`/`pkg` command if anything is
+missing. A broken download continues where it stopped when you run the
+script again. The model starts with thinking turned off, because on CPU
+Qwen3.5 can spend the whole reply on thinking and print nothing;
+`THINK=1 bash scripts/install.sh` keeps it on. `NO_START=1` sets up without
+starting the model.
+
+Next steps: [docs/frozengpt-plan.md](docs/frozengpt-plan.md) (FrozenGPT:
+asking the best big model, fewer sine tones, Twitch data, compute rewards).
+
 ## Commands
 
 | Command | What it does |
