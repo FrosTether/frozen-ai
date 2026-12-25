@@ -98,7 +98,12 @@ def cmd_chat(a):
         print(tag + "]")
         if a.wave:
             n += 1
-            pcm = W.encode_tokens(rep.tokens) if a.wave == "data" else W.music_tokens(rep.tokens)
+            if a.wave == "sealed":
+                from . import seal as S
+                key, kid = v.channel(a.channel)
+                pcm = W.encode_bytes(S.seal_with_channel(rep.tokens, key, kid))
+            else:
+                pcm = W.encode_tokens(rep.tokens) if a.wave == "data" else W.music_tokens(rep.tokens)
             out = Path(a.wave_dir) / f"reply-{n:03d}.wav"
             out.parent.mkdir(parents=True, exist_ok=True)
             W.write_wav(out, pcm)
@@ -117,21 +122,83 @@ def cmd_serve(a):
         pass
 
 
+def _wave_pass(confirm: bool = False) -> str:
+    pw = os.environ.get("FROZEN_WAVE_PASS")
+    if pw:
+        return pw
+    pw = getpass.getpass("Tone passphrase (share it with the other device): ")
+    if confirm and getpass.getpass("Again: ") != pw:
+        sys.exit("passphrases did not match")
+    return pw
+
+
+def seal_pcm(tokens, a, cfg):
+    """Tones for a reply: plain, music, or sealed (encrypted first)."""
+    from . import seal as S
+    if getattr(a, "seal_channel", None):
+        key, kid = Vault.open(_user(a), _pass()).channel(a.seal_channel)
+        return W.encode_bytes(S.seal_with_channel(tokens, key, kid), cfg)
+    if getattr(a, "seal_pass", False):
+        return W.encode_bytes(S.seal_with_passphrase(tokens, _wave_pass(confirm=True)), cfg)
+    return W.encode_tokens(tokens, cfg) if a.mode == "data" else W.music_tokens(tokens)
+
+
 def cmd_wave(a):
+    from . import seal as S
     cfg = W.FAST if a.fast else W.DEFAULT
     if a.action == "encode":
+        if a.send_file:  # raw bytes, e.g. a public key or handshake sent by sound
+            pcm = W.encode_bytes(Path(a.send_file).read_bytes(), cfg)
+            W.write_wav(a.out, pcm, cfg.rate)
+            print(f"wrote {a.out} ({len(pcm) / cfg.rate:.1f} s)")
+            return
         text = " ".join(a.text) if a.text else sys.stdin.read()
         toks = text.split(" ")
         toks = [t if i == 0 else " " + t for i, t in enumerate(toks)]  # word-level tokens
-        pcm = W.encode_tokens(toks, cfg) if a.mode == "data" else W.music_tokens(toks)
+        pcm = seal_pcm(toks, a, cfg)
         W.write_wav(a.out, pcm, cfg.rate)
-        print(f"wrote {a.out} ({len(pcm) / cfg.rate:.1f} s, {len(toks)} tokens)")
+        kind = "sealed" if (a.seal_channel or a.seal_pass) else a.mode
+        print(f"wrote {a.out} ({len(pcm) / cfg.rate:.1f} s, {len(toks)} tokens, {kind})")
+        return
+    pcm, rate = W.read_wav(a.file)
+    rcfg = W.config_for_rate(rate, a.fast)
+    chunks = W.decode_chunks(pcm, rcfg)
+    blob = b"".join(chunks)
+    if a.raw_out:
+        Path(a.raw_out).write_bytes(blob)
+        print(f"saved {len(blob)} bytes to {a.raw_out}")
+        return
+    if S.is_sealed(blob):
+        if blob[3] == S.MODE_PASS:
+            toks = S.open_sealed(blob, passphrase=_wave_pass())
+        else:
+            toks = S.open_sealed(blob, channels=Vault.open(_user(a), _pass()).channel_keys())
     else:
-        pcm, rate = W.read_wav(a.file)
-        toks = W.decode_tokens(pcm, W.config_for_rate(rate, a.fast))
-        print("".join(toks))
-        if a.show_tokens:
-            print(toks)
+        toks = [c.decode("utf-8", errors="replace") for c in chunks]
+    print("".join(toks))
+    if a.show_tokens:
+        print(toks)
+
+
+def cmd_key(a):
+    from . import seal as S
+    v = Vault.open(_user(a), _pass())
+    if a.action == "mine":
+        Path(a.out).write_bytes(S.public_key_bytes(v.identity()))
+        print(f"Your public key is in {a.out}. It is safe to share; send it to the other device.")
+    elif a.action == "join":
+        key, kx = S.join(Path(a.file).read_bytes())
+        ch = v.add_channel(a.name, key)
+        Path(a.out).write_bytes(kx)
+        print(f"Paired as {a.name!r}. Send {a.out} back to them.")
+        print(f"Check code: {ch['code']}  (their screen must show the same code)")
+    elif a.action == "accept":
+        key = S.accept(v.identity(), Path(a.file).read_bytes())
+        ch = v.add_channel(a.name, key)
+        print(f"Paired as {a.name!r}. Check code: {ch['code']}  (must match the other device)")
+    else:
+        for name, ch in v.data.get("channels", {}).items():
+            print(f"{name:16} check code {ch['code']}")
 
 
 def cmd_export(a):
@@ -170,7 +237,8 @@ def main(argv=None):
         s.add_argument("--prefer", choices=["auto", "local", "upstream"], default="auto")
         if name == "chat":
             s.add_argument("--max-tokens", type=int, default=512)
-            s.add_argument("--wave", choices=["data", "music"])
+            s.add_argument("--wave", choices=["data", "music", "sealed"])
+            s.add_argument("--channel", help="paired channel for --wave sealed")
             s.add_argument("--wave-dir", default="frozen-waves")
         else:
             s.add_argument("--host", default="127.0.0.1")
@@ -185,7 +253,18 @@ def main(argv=None):
     s.add_argument("--mode", choices=["data", "music"], default="data")
     s.add_argument("--fast", action="store_true")
     s.add_argument("--show-tokens", action="store_true")
+    s.add_argument("--seal-channel", help="encrypt for a paired channel before turning into tones")
+    s.add_argument("--seal-pass", action="store_true", help="encrypt with a shared passphrase first")
+    s.add_argument("--send-file", help="encode: send this file's raw bytes as tones (a key or handshake)")
+    s.add_argument("--raw-out", help="decode: save the raw bytes (for a key or handshake)")
     s.set_defaults(fn=cmd_wave)
+
+    s = sub.add_parser("key", help="pair two devices for encrypted tones (X25519 + ML-KEM-768)")
+    s.add_argument("action", choices=["mine", "join", "accept", "list"])
+    s.add_argument("name", nargs="?", help="channel name (join/accept)")
+    s.add_argument("file", nargs="?", help="their public key (join) or handshake (accept)")
+    s.add_argument("--out", default="frozen.fzpk")
+    s.set_defaults(fn=cmd_key)
 
     s = sub.add_parser("export", help="write your own data as JSONL for a personal adapter"); s.add_argument("out"); s.set_defaults(fn=cmd_export)
     s = sub.add_parser("pin", help="record a model file's SHA-256"); s.add_argument("model"); s.set_defaults(fn=cmd_pin)
@@ -196,6 +275,11 @@ def main(argv=None):
         a.fn(a)
     except VaultError as e:
         sys.exit(f"error: {e}")
+    except Exception as e:  # SealError, bad WAV, missing file: short message, no traceback
+        from .seal import SealError
+        if isinstance(e, (SealError, ValueError, FileNotFoundError)):
+            sys.exit(f"error: {e}")
+        raise
 
 
 if __name__ == "__main__":

@@ -23,6 +23,7 @@ from . import wave as W
 from .backend import BackendError
 from .engine import Engine
 from .router import Router
+from .seal import SealError
 from .vault import Vault, VaultError, WrongPassphrase
 
 IDLE_LOCK_S = 15 * 60  # an unlocked vault is dropped from memory after 15 idle minutes
@@ -42,8 +43,10 @@ class VaultCache:
                     del self._items[k]
             if key in self._items:
                 v, _, lk = self._items[key]
-                self._items[key] = (v, now, lk)
-                return v, lk
+                if not v.stale():
+                    self._items[key] = (v, now, lk)
+                    return v, lk
+                del self._items[key]  # changed on disk (e.g. paired from the CLI): reload
         v = Vault.open_or_create(user, passphrase)
         lk = threading.Lock()
         with self._lock:
@@ -83,9 +86,21 @@ def make_handler(router: Router, cache: VaultCache, model_name: str):
             try:
                 if self.path.rstrip("/") == "/v1/wave/decode":
                     import io
+                    from . import seal as S
                     pcm, rate = W.read_wav(io.BytesIO(self._body()))
-                    toks = W.decode_tokens(pcm, W.config_for_rate(rate))
-                    return self._send(200, {"tokens": toks, "text": "".join(toks)})
+                    chunks = W.decode_chunks(pcm, W.config_for_rate(rate))
+                    blob = b"".join(chunks)
+                    if S.is_sealed(blob):
+                        user, pw = self.headers.get("X-Frozen-User"), self.headers.get("X-Frozen-Passphrase")
+                        if blob[3] == S.MODE_PASS:
+                            toks = S.open_sealed(blob, passphrase=self.headers.get("X-Frozen-Tone-Passphrase"))
+                        elif user and pw:
+                            toks = S.open_sealed(blob, channels=cache.get(user, pw)[0].channel_keys())
+                        else:
+                            return self._send(401, {"error": "sealed tones: send your user headers to unlock"})
+                    else:
+                        toks = [c.decode("utf-8", errors="replace") for c in chunks]
+                    return self._send(200, {"tokens": toks, "text": "".join(toks), "sealed": S.is_sealed(blob)})
                 if self.path.rstrip("/") != "/v1/chat/completions":
                     return self._send(404, {"error": "not found"})
                 user = self.headers.get("X-Frozen-User")
@@ -110,12 +125,19 @@ def make_handler(router: Router, cache: VaultCache, model_name: str):
                                "tokens": len(rep.tokens)},
                 }
                 mode = req.get("frozen_wave")
-                if mode in ("data", "music"):
-                    pcm = W.encode_tokens(rep.tokens) if mode == "data" else W.music_tokens(rep.tokens)
+                if mode in ("data", "music", "sealed"):
+                    if mode == "sealed":
+                        from . import seal as S
+                        key, kid = vault.channel(str(req.get("frozen_channel") or ""))
+                        pcm = W.encode_bytes(S.seal_with_channel(rep.tokens, key, kid))
+                    else:
+                        pcm = W.encode_tokens(rep.tokens) if mode == "data" else W.music_tokens(rep.tokens)
                     out["frozen"]["wave_wav_b64"] = base64.b64encode(W.wav_bytes(pcm)).decode("ascii")
                 return self._send(200, out)
             except WrongPassphrase:
                 return self._send(403, {"error": "wrong passphrase"})
+            except SealError as e:
+                return self._send(400, {"error": str(e)})
             except (VaultError, ValueError) as e:
                 return self._send(400, {"error": str(e)})
             except BackendError as e:

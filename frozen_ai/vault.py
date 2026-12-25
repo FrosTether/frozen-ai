@@ -68,6 +68,7 @@ class Vault:
     _salt: bytes
     _n: int
     data: dict = field(default_factory=dict)
+    _mtime: float = 0.0
 
     # ---------- open / create ----------
     @classmethod
@@ -102,7 +103,7 @@ class Vault:
         data = json.loads(plain.decode("utf-8"))
         if data.get("user") != user:
             raise VaultError("vault belongs to a different user")
-        return cls(user=user, path=path, _key=key, _salt=salt, _n=n, data=data)
+        return cls(user=user, path=path, _key=key, _salt=salt, _n=n, data=data, _mtime=path.stat().st_mtime_ns)
 
     @classmethod
     def open_or_create(cls, user: str, passphrase: str, **kw) -> "Vault":
@@ -121,6 +122,14 @@ class Vault:
             json.dump(env, f)
         os.chmod(tmp, 0o600)
         os.replace(tmp, self.path)
+        self._mtime = self.path.stat().st_mtime_ns
+
+    def stale(self) -> bool:
+        """True if another program (say the CLI) changed the vault file since we read it."""
+        try:
+            return self.path.stat().st_mtime_ns != self._mtime
+        except OSError:
+            return True
 
     # ---------- learning ----------
     @property
@@ -171,6 +180,32 @@ class Vault:
     def wipe(self) -> None:
         self.data["facts"], self.data["history"] = [], []
         self.save()
+
+    # ---------- encrypted tones: identity and paired channels ----------
+    def identity(self) -> dict:
+        from .seal import new_identity
+        if "identity" not in self.data:
+            self.data["identity"] = new_identity()
+            self.save()
+        return self.data["identity"]
+
+    def add_channel(self, name: str, key: bytes) -> dict:
+        from .seal import b64, channel_code, key_id
+        ch = {"key": b64(key), "id": key_id(key).hex(), "code": channel_code(key), "ts": time.time()}
+        self.data.setdefault("channels", {})[name] = ch
+        self.save()
+        return ch
+
+    def channel(self, name: str) -> tuple[bytes, bytes]:
+        from .seal import unb64
+        ch = self.data.get("channels", {}).get(name)
+        if not ch:
+            raise VaultError(f"no paired channel named {name!r}")
+        return unb64(ch["key"]), bytes.fromhex(ch["id"])
+
+    def channel_keys(self) -> dict[bytes, bytes]:
+        from .seal import unb64
+        return {bytes.fromhex(c["id"]): unb64(c["key"]) for c in self.data.get("channels", {}).values()}
 
     # ---------- export (only ever on the owner's command) ----------
     def export_training(self, out: Path) -> int:

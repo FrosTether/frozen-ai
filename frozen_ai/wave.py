@@ -113,6 +113,23 @@ def encode_tokens(tokens: Iterable[str], cfg: WaveConfig = DEFAULT) -> list[floa
     return pcm
 
 
+def encode_bytes(data: bytes, cfg: WaveConfig = DEFAULT) -> list[float]:
+    """Raw bytes (for example a sealed, encrypted answer) -> tones."""
+    alpha = cfg.alphabet()
+    cache: dict[int, list[float]] = {}
+
+    def sym(i: int) -> list[float]:
+        if i not in cache:
+            cache[i] = _tone(alpha[i], cfg.n, cfg)
+        return cache[i]
+
+    pcm = [0.0] * cfg.n + sym(17) + sym(17)
+    for byte in data:
+        pcm += sym(byte >> 4) + sym(byte & 0x0F)
+    pcm += sym(16) + sym(18) + sym(18) + [0.0] * cfg.n
+    return pcm
+
+
 _PENTA = [0, 2, 4, 7, 9]  # major pentatonic
 
 
@@ -160,9 +177,9 @@ def _classify(block, alpha, rate) -> tuple[int, float]:
     return best, e[best] / total
 
 
-def decode_tokens(pcm: list[float], cfg: WaveConfig = DEFAULT) -> list[str]:
-    """Lossless decode of `encode_tokens` output (also after some noise, gain
-    change or a shifted start)."""
+def decode_chunks(pcm: list[float], cfg: WaveConfig = DEFAULT) -> list[bytes]:
+    """Decode tones into the byte chunks between separator tones (also after
+    some noise, a gain change or a shifted start)."""
     alpha = cfg.alphabet()
     n = cfg.n
     step = max(1, n // 16)
@@ -173,7 +190,6 @@ def decode_tokens(pcm: list[float], cfg: WaveConfig = DEFAULT) -> list[str]:
     while pos < limit:
         idx, q = _classify(pcm[pos:pos + n], alpha, cfg.rate)
         if idx == 17 and q > 0.5:
-            # refine alignment within one symbol
             for off in range(pos, min(pos + n, limit), step):
                 i2, q2 = _classify(pcm[off:off + n], alpha, cfg.rate)
                 if i2 == 17 and q2 > best_q:
@@ -182,12 +198,11 @@ def decode_tokens(pcm: list[float], cfg: WaveConfig = DEFAULT) -> list[str]:
         pos += step
     if start is None:
         raise ValueError("no Frozen AI start tone found")
-    # skip past both start symbols
     pos = start
     while pos + n <= len(pcm) and _classify(pcm[pos:pos + n], alpha, cfg.rate)[0] == 17:
         pos += n
     # 2) read symbols until the end marker
-    tokens: list[str] = []
+    chunks: list[bytes] = []
     buf = bytearray()
     nib: list[int] = []
     while pos + n <= len(pcm):
@@ -198,7 +213,7 @@ def decode_tokens(pcm: list[float], cfg: WaveConfig = DEFAULT) -> list[str]:
         if idx == 17:
             continue
         if idx == 16:
-            tokens.append(bytes(buf).decode("utf-8", errors="replace"))
+            chunks.append(bytes(buf))
             buf.clear()
             nib.clear()
             continue
@@ -206,7 +221,17 @@ def decode_tokens(pcm: list[float], cfg: WaveConfig = DEFAULT) -> list[str]:
         if len(nib) == 2:
             buf.append((nib[0] << 4) | nib[1])
             nib.clear()
-    return tokens
+    return chunks
+
+
+def decode_tokens(pcm: list[float], cfg: WaveConfig = DEFAULT) -> list[str]:
+    """Lossless decode of `encode_tokens` output."""
+    return [c.decode("utf-8", errors="replace") for c in decode_chunks(pcm, cfg)]
+
+
+def decode_bytes(pcm: list[float], cfg: WaveConfig = DEFAULT) -> bytes:
+    """Decode `encode_bytes` output."""
+    return b"".join(decode_chunks(pcm, cfg))
 
 
 # ---------------------------------------------------------------- WAV files

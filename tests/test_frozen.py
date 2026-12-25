@@ -83,6 +83,47 @@ class WaveTests(unittest.TestCase):
         self.assertGreater(len(W.music_tokens(["a", "b"])), 0)
 
 
+class SealTests(unittest.TestCase):
+    TOKS = ["Secret", " plan", " ❄️", ""]
+
+    def test_passphrase_tones(self):
+        from frozen_ai import seal as S
+        blob = S.seal_with_passphrase(self.TOKS, "tone-pass", n_log2=12)
+        self.assertNotIn(b"Secret", blob)
+        back = W.decode_bytes(W.encode_bytes(blob))
+        self.assertEqual(S.open_sealed(back, passphrase="tone-pass"), self.TOKS)
+        with self.assertRaises(S.SealError):
+            S.open_sealed(back, passphrase="wrong")
+
+    def test_pq_pairing_and_channel_tones(self):
+        from frozen_ai import seal as S
+        a = V.Vault.create("phone", "phone-pass")
+        b = V.Vault.create("pc", "pc-pass-1")
+        key_a, kx = S.join(S.public_key_bytes(b.identity()))   # phone joins the PC
+        key_b = S.accept(b.identity(), kx)
+        self.assertEqual(key_a, key_b)
+        a.add_channel("home", key_a); b.add_channel("home", key_b)
+        self.assertEqual(a.data["channels"]["home"]["code"], b.data["channels"]["home"]["code"])
+        k, kid = a.channel("home")
+        rnd = random.Random(2)
+        pcm = [0.0] * 500 + [0.5 * v + rnd.gauss(0, 0.05) for v in W.encode_bytes(S.seal_with_channel(self.TOKS, k, kid))]
+        blob = W.decode_bytes(pcm)
+        self.assertEqual(S.open_sealed(blob, channels=b.channel_keys()), self.TOKS)
+        tampered = blob[:-1] + bytes([blob[-1] ^ 1])
+        with self.assertRaises(S.SealError):
+            S.open_sealed(tampered, channels=b.channel_keys())
+        with self.assertRaises(S.SealError):  # a stranger's vault can't open it
+            S.open_sealed(blob, channels={})
+
+    def test_mitm_changes_code(self):
+        from frozen_ai import seal as S
+        b = V.Vault.create("pc2", "pc2-pass-1")
+        eve = V.Vault.create("eve", "eve-pass-1")
+        key_a, _ = S.join(S.public_key_bytes(eve.identity()))  # phone tricked into eve's key
+        key_b, kx = S.join(S.public_key_bytes(b.identity()))
+        self.assertNotEqual(S.channel_code(key_a), S.channel_code(S.accept(b.identity(), kx)))
+
+
 class VaultTests(unittest.TestCase):
     def test_encrypt_teach_recall_forget(self):
         p = Path(TMP) / "v1.vault"
@@ -168,6 +209,20 @@ class ServerTests(unittest.TestCase):
             wav = base64.b64decode(out["frozen"]["wave_wav_b64"])
             dec = urllib.request.Request(base + "/v1/wave/decode", data=wav)
             self.assertEqual(json.loads(urllib.request.urlopen(dec).read())["text"], text)
+            # sealed tones through the API
+            from frozen_ai import seal as S
+            v = V.Vault.open("srv", "server-pass")
+            key, kx = S.join(S.public_key_bytes(V.Vault.create("srvpeer", "peer-pass-1").identity()))
+            v.add_channel("peer", key)
+            sealed = post({"messages": [{"role": "user", "content": "hey"}], "frozen_wave": "sealed",
+                           "frozen_channel": "peer"})
+            wav = base64.b64decode(sealed["frozen"]["wave_wav_b64"])
+            self.assertTrue(S.is_sealed(W.decode_bytes(W.read_wav(io.BytesIO(wav))[0])))
+            dec = urllib.request.Request(base + "/v1/wave/decode", data=wav,
+                                         headers={"X-Frozen-User": "srv", "X-Frozen-Passphrase": "server-pass"})
+            got = json.loads(urllib.request.urlopen(dec).read())
+            self.assertTrue(got["sealed"])
+            self.assertEqual(got["text"], sealed["choices"][0]["message"]["content"])
             with self.assertRaises(urllib.error.HTTPError) as e:
                 post({"messages": [{"role": "user", "content": "hey"}]}, pw="not-the-pass")
             self.assertEqual(e.exception.code, 403)

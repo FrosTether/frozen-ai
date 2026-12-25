@@ -22,6 +22,13 @@ own encrypted vault on their own device.
   music. It's a sound channel between devices, not a speed-up: the model still
   computes each token first. It is a classical audio wave, not a quantum wave
   function.
+- **Encrypted tones:** plain tones are only an encoding (anyone with the
+  decoder can read them), so answers can be sealed first. Two devices pair once
+  with a hybrid post-quantum key exchange (X25519 + ML-KEM-768, combined with
+  HKDF); after that each answer is AES-256-GCM encrypted and then turned into
+  tones, costing about 3 extra seconds of sound. Changed or forged tones fail to
+  open. Both devices show a check code at pairing; if the codes differ, someone
+  is in the middle. A shared passphrase also works for quick tests.
 - **OpenAI-compatible server** (`frozen serve`) so Liberty or any chat front end
   can use Frozen AI as one of its models.
 
@@ -43,6 +50,10 @@ Then `frozen init` (creates your vault) and `frozen chat`.
 | `frozen chat [--upstream URL] [--wave data\|music]` | chat; saves each reply as a WAV with `--wave` |
 | `frozen serve [--port 8723]` | local OpenAI-compatible API with per-user memory |
 | `frozen wave encode --text "..."` / `frozen wave decode file.wav` | tones to and from text |
+| `frozen key mine` / `key join NAME their.fzpk` / `key accept NAME hello.fzkx` / `key list` | pair two devices for encrypted tones |
+| `frozen wave encode --text "..." --seal-channel NAME` (or `--seal-pass`) | encrypt, then turn into tones |
+| `frozen wave encode --send-file their.fzpk --fast` / `wave decode x.wav --raw-out f` | send a key or handshake by sound (about 50 s) |
+| `frozen chat --wave sealed --channel NAME` | every reply saved as encrypted tones |
 | `frozen pin MODEL` / `frozen verify MODEL` | freeze a model file and check it later |
 | `frozen export out.jsonl` | your own data, for `scripts/train_lora.py` |
 
@@ -57,7 +68,9 @@ X-Frozen-Passphrase: ...
 
 The reply is a normal chat completion plus `frozen.route` (local or upstream),
 `frozen.learned`, and, if asked, `frozen.wave_wav_b64`.
-`POST /v1/wave/decode` with a WAV body returns the decoded tokens.
+Use `"frozen_wave":"sealed", "frozen_channel":"NAME"` for encrypted tones.
+`POST /v1/wave/decode` with a WAV body returns the decoded tokens (send the
+user headers to open sealed tones).
 Keep it on `127.0.0.1` unless it sits behind a VPN or TLS, because the
 passphrase travels in the request.
 
