@@ -5,3 +5,4 @@ frozen-waves/
 *.gguf
 *.jsonl
 *.vault
+.venv/

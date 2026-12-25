@@ -41,7 +41,14 @@ own encrypted vault on their own device.
 bash scripts/install.sh
 ```
 
-Then `frozen init` (creates your vault) and `frozen chat`.
+It installs Frozen AI into a `.venv` folder inside the repo, never system-wide,
+so Debian/Ubuntu's "externally-managed-environment" rule doesn't get in the way.
+If Python can't make that folder, it tells you the one package to install
+(`sudo apt install python3-venv`). Then:
+
+```bash
+source .venv/bin/activate && frozen init && frozen chat
+```
 
 ## Commands
 
