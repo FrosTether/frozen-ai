@@ -63,7 +63,7 @@ footer{padding:36px 0 48px;color:var(--soft);font-size:14px;border-top:1px solid
   <div>
     <h1>An AI that learns you, and keeps it to itself.</h1>
     <p>Frozen AI is the open source assistant from Finux. It runs on your own phone or computer, remembers what you teach it, and locks that memory with a passphrase only you know.</p>
-    <div class="btns"><a class="btn main" href="#start">Get started</a><a class="btn" href="#grow">How it grows</a></div>
+    <div class="btns"><a class="btn main" href="#start">Get started</a><a class="btn" href="https://github.com/FrosTether/frozen-ai">Get the code</a><a class="btn" href="#grow">How it grows</a></div>
   </div>
   <svg class="art" viewBox="0 0 560 400" role="img" aria-label="An old phone holding a locked memory vault sends encrypted sound waves to a computer running the bigger model">
     <defs><linearGradient id="g" x1="0" x2="1"><stop offset="0" stop-color="#8fe0ff"/><stop offset="1" stop-color="#ff7a5c"/></linearGradient></defs>
@@ -132,8 +132,9 @@ footer{padding:36px 0 48px;color:var(--soft);font-size:14px;border-top:1px solid
 
 <section id="start"><div class="wrap">
   <h2>Get started</h2>
-  <p>On a PC, Raspberry Pi, or an Android phone with the Termux app, these three steps are all it takes.</p>
+  <p>On a PC, Raspberry Pi, or an Android phone with the Termux app, these four steps are all it takes. The code is open source on <a href="https://github.com/FrosTether/frozen-ai">GitHub</a>.</p>
   <ol class="steps">
+    <li><div><h3>Download</h3><div class="code"><code>git clone https://github.com/FrosTether/frozen-ai && cd frozen-ai</code><button type="button">Copy</button></div></div></li>
     <li><div><h3>Install</h3><p>From the Frozen AI folder, this picks the right model for your device, downloads it and starts it.</p><div class="code"><code>bash scripts/install.sh</code><button type="button">Copy</button></div></div></li>
     <li><div><h3>Make your vault</h3><p>Choose a passphrase you will remember. Add <code>--light</code> on an old phone so it unlocks faster.</p><div class="code"><code>frozen init</code><button type="button">Copy</button></div></div></li>
     <li><div><h3>Start chatting</h3><p>Type "remember: ..." any time to teach it something about you.</p><div class="code"><code>frozen chat</code><button type="button">Copy</button></div></div></li>
@@ -164,7 +165,7 @@ footer{padding:36px 0 48px;color:var(--soft);font-size:14px;border-top:1px solid
   <div id="qa"></div>
 </div></section>
 
-<footer><div class="wrap">Frozen AI is part of the Finux project and is open source under the Apache 2.0 license. It runs on Qwen open models from Alibaba Cloud, also Apache 2.0, downloaded separately.</div></footer>
+<footer><div class="wrap">Frozen AI is part of the Finux project and is open source under the Apache 2.0 license (<a href="https://github.com/FrosTether/frozen-ai">source code</a>). It runs on Qwen open models from Alibaba Cloud, also Apache 2.0, downloaded separately.</div></footer>
 
 <script>
 {
