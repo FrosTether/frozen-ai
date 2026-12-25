@@ -1,0 +1,202 @@
+"""`frozen` command line."""
+from __future__ import annotations
+
+import argparse
+import getpass
+import os
+import sys
+from pathlib import Path
+
+from . import tiers
+from . import wave as W
+from .backend import Backend, BackendError
+from .vault import Vault, VaultError
+
+DEFAULT_LOCAL = os.environ.get("FROZEN_LOCAL", "http://127.0.0.1:8080/v1")
+DEFAULT_UP = os.environ.get("FROZEN_UPSTREAM")  # e.g. http://192.168.1.20:8080/v1 (your PC)
+
+
+def _pass(confirm: bool = False) -> str:
+    pw = os.environ.get("FROZEN_PASS")
+    if pw:
+        return pw
+    pw = getpass.getpass("Vault passphrase: ")
+    if confirm and getpass.getpass("Again: ") != pw:
+        sys.exit("passphrases did not match")
+    return pw
+
+
+def _user(a) -> str:
+    return a.user or os.environ.get("FROZEN_USER") or getpass.getuser()
+
+
+def _router(a):
+    from .router import Router
+    local = Backend(a.local) if a.local and a.local != "none" else None
+    up = Backend(a.upstream) if a.upstream else None
+    return Router(local, up, prefer=a.prefer)
+
+
+def cmd_tiers(a):
+    print(tiers.describe())
+
+
+def cmd_init(a):
+    v = Vault.create(_user(a), _pass(confirm=True), light=a.light)
+    print(f"Created an encrypted vault for {v.user} at {v.path}")
+
+
+def cmd_teach(a):
+    f = Vault.open(_user(a), _pass()).teach(" ".join(a.text))
+    print(f"Remembered [{f['id']}]: {f['text']}")
+
+
+def cmd_facts(a):
+    for f in Vault.open(_user(a), _pass()).facts:
+        print(f"[{f['id']}] {f['text']}")
+
+
+def cmd_recall(a):
+    for hit in Vault.open(_user(a), _pass()).recall(" ".join(a.query), k=a.k):
+        print(f"{hit['score']:6.2f}  {hit['kind']:4}  {hit['text'][:160]}")
+
+
+def cmd_forget(a):
+    v = Vault.open(_user(a), _pass())
+    if a.all:
+        v.wipe()
+        print("Erased every note and the chat history in this vault.")
+    else:
+        print(f"Forgot {v.forget(' '.join(a.what))} note(s).")
+
+
+def cmd_chat(a):
+    from .engine import Engine
+    v = Vault.open_or_create(_user(a), _pass())
+    eng = Engine(v, _router(a))
+    print("Frozen AI. Type 'remember: ...' to teach it, 'forget: ...' to remove a note, Ctrl-D to quit.")
+    n = 0
+    while True:
+        try:
+            prompt = input("\nyou> ").strip()
+        except EOFError:
+            print()
+            return
+        if not prompt:
+            continue
+        print("ai > ", end="", flush=True)
+        try:
+            rep = eng.ask(prompt, on_token=lambda t: print(t, end="", flush=True), max_tokens=a.max_tokens)
+        except BackendError as e:
+            print(f"\n[{e}]")
+            continue
+        tag = f"  [{rep.route}"
+        if rep.learned:
+            tag += f", learned: {rep.learned}"
+        if rep.forgot:
+            tag += f", forgot {rep.forgot}"
+        print(tag + "]")
+        if a.wave:
+            n += 1
+            pcm = W.encode_tokens(rep.tokens) if a.wave == "data" else W.music_tokens(rep.tokens)
+            out = Path(a.wave_dir) / f"reply-{n:03d}.wav"
+            out.parent.mkdir(parents=True, exist_ok=True)
+            W.write_wav(out, pcm)
+            print(f"  wave saved: {out}")
+
+
+def cmd_serve(a):
+    from .server import serve
+    if a.host not in ("127.0.0.1", "localhost", "::1"):
+        print("Warning: passphrases travel in each request; only listen beyond this device behind a VPN or TLS.")
+    httpd = serve(_router(a), a.host, a.port)
+    print(f"Frozen AI listening on http://{a.host}:{a.port}/v1 (OpenAI-compatible). Ctrl-C to stop.")
+    try:
+        httpd.serve_forever()
+    except KeyboardInterrupt:
+        pass
+
+
+def cmd_wave(a):
+    cfg = W.FAST if a.fast else W.DEFAULT
+    if a.action == "encode":
+        text = " ".join(a.text) if a.text else sys.stdin.read()
+        toks = text.split(" ")
+        toks = [t if i == 0 else " " + t for i, t in enumerate(toks)]  # word-level tokens
+        pcm = W.encode_tokens(toks, cfg) if a.mode == "data" else W.music_tokens(toks)
+        W.write_wav(a.out, pcm, cfg.rate)
+        print(f"wrote {a.out} ({len(pcm) / cfg.rate:.1f} s, {len(toks)} tokens)")
+    else:
+        pcm, rate = W.read_wav(a.file)
+        toks = W.decode_tokens(pcm, W.config_for_rate(rate, a.fast))
+        print("".join(toks))
+        if a.show_tokens:
+            print(toks)
+
+
+def cmd_export(a):
+    n = Vault.open(_user(a), _pass()).export_training(Path(a.out))
+    print(f"Wrote {n} examples to {a.out}. It is NOT encrypted: keep it on your own device.")
+
+
+def cmd_pin(a):
+    from .integrity import pin
+    print(pin(Path(a.model)))
+
+
+def cmd_verify(a):
+    from .integrity import verify
+    ok, msg = verify(Path(a.model))
+    print(msg)
+    sys.exit(0 if ok else 1)
+
+
+def main(argv=None):
+    p = argparse.ArgumentParser(prog="frozen", description="Frozen AI: open source, private, runs on your own devices")
+    p.add_argument("--user", help="vault owner (default: $FROZEN_USER or your login)")
+    sub = p.add_subparsers(dest="cmd", required=True)
+
+    sub.add_parser("tiers", help="what this device can run").set_defaults(fn=cmd_tiers)
+    s = sub.add_parser("init", help="create your encrypted vault"); s.add_argument("--light", action="store_true", help="faster unlock for old phones"); s.set_defaults(fn=cmd_init)
+    s = sub.add_parser("teach", help="remember a fact"); s.add_argument("text", nargs="+"); s.set_defaults(fn=cmd_teach)
+    sub.add_parser("facts", help="list what it remembers").set_defaults(fn=cmd_facts)
+    s = sub.add_parser("recall", help="search your notes"); s.add_argument("query", nargs="+"); s.add_argument("-k", type=int, default=5); s.set_defaults(fn=cmd_recall)
+    s = sub.add_parser("forget", help="remove notes"); s.add_argument("what", nargs="*"); s.add_argument("--all", action="store_true"); s.set_defaults(fn=cmd_forget)
+
+    for name, fn in (("chat", cmd_chat), ("serve", cmd_serve)):
+        s = sub.add_parser(name)
+        s.add_argument("--local", default=DEFAULT_LOCAL, help="model server on this device ('none' for a relay device)")
+        s.add_argument("--upstream", default=DEFAULT_UP, help="your bigger node for hard questions")
+        s.add_argument("--prefer", choices=["auto", "local", "upstream"], default="auto")
+        if name == "chat":
+            s.add_argument("--max-tokens", type=int, default=512)
+            s.add_argument("--wave", choices=["data", "music"])
+            s.add_argument("--wave-dir", default="frozen-waves")
+        else:
+            s.add_argument("--host", default="127.0.0.1")
+            s.add_argument("--port", type=int, default=8723)
+        s.set_defaults(fn=fn)
+
+    s = sub.add_parser("wave", help="turn text into tones or decode a WAV")
+    s.add_argument("action", choices=["encode", "decode"])
+    s.add_argument("file", nargs="?", help="WAV to decode")
+    s.add_argument("--text", nargs="*")
+    s.add_argument("--out", default="frozen.wav")
+    s.add_argument("--mode", choices=["data", "music"], default="data")
+    s.add_argument("--fast", action="store_true")
+    s.add_argument("--show-tokens", action="store_true")
+    s.set_defaults(fn=cmd_wave)
+
+    s = sub.add_parser("export", help="write your own data as JSONL for a personal adapter"); s.add_argument("out"); s.set_defaults(fn=cmd_export)
+    s = sub.add_parser("pin", help="record a model file's SHA-256"); s.add_argument("model"); s.set_defaults(fn=cmd_pin)
+    s = sub.add_parser("verify", help="check a model file against its pin"); s.add_argument("model"); s.set_defaults(fn=cmd_verify)
+
+    a = p.parse_args(argv)
+    try:
+        a.fn(a)
+    except VaultError as e:
+        sys.exit(f"error: {e}")
+
+
+if __name__ == "__main__":
+    main()

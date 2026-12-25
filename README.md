@@ -1,0 +1,83 @@
+# Frozen AI
+
+An open source assistant for the Finux project that **learns each user without
+sharing what it learns**. The base model stays frozen (pinned by SHA-256, never
+retrained by anyone else); everything a user teaches it lives in that user's
+own encrypted vault on their own device.
+
+- **Base model:** Qwen open weights, Apache 2.0 (picked Dec 25 2026).
+  `Qwen3.5-9B` is the default brain; `Qwen4-35B-A3B` (newest, Dec 2026) for a
+  48 GB box; `Qwen3.5-0.8B` / `2B` for phones and small boards.
+- **Private learning:** per-user vault, scrypt + AES-256-GCM, one file per user
+  with a hashed name. Teach it with `remember: ...`, remove with `forget: ...`.
+  Recall is plain BM25 search, so it works on a phone with no extra model.
+  Nothing is pooled; `frozen export` writes your own data for an optional
+  personal LoRA adapter only when you run it.
+- **Runs on your devices, in pieces:** an old Android or Pi keeps the vault and
+  answers easy turns with a tiny model; hard turns go to your own PC on the
+  LAN; if the PC is off, the small device answers alone. See
+  [docs/devices.md](docs/devices.md).
+- **Wave output:** every streamed token can be rendered as sine tones (lossless
+  16-tone MFSK that decodes back to the exact text and token boundaries) or as
+  music. It's a sound channel between devices, not a speed-up: the model still
+  computes each token first. It is a classical audio wave, not a quantum wave
+  function.
+- **OpenAI-compatible server** (`frozen serve`) so Liberty or any chat front end
+  can use Frozen AI as one of its models.
+
+## Quick start (PC, Pi or Termux)
+
+```bash
+bash scripts/install.sh
+```
+
+Then `frozen init` (creates your vault) and `frozen chat`.
+
+## Commands
+
+| Command | What it does |
+|---|---|
+| `frozen tiers` | what this device can run |
+| `frozen init [--light]` | create your encrypted vault (`--light` unlocks faster on old phones) |
+| `frozen teach TEXT` / `facts` / `recall QUERY` / `forget TEXT` / `forget --all` | manage what it knows about you |
+| `frozen chat [--upstream URL] [--wave data\|music]` | chat; saves each reply as a WAV with `--wave` |
+| `frozen serve [--port 8723]` | local OpenAI-compatible API with per-user memory |
+| `frozen wave encode --text "..."` / `frozen wave decode file.wav` | tones to and from text |
+| `frozen pin MODEL` / `frozen verify MODEL` | freeze a model file and check it later |
+| `frozen export out.jsonl` | your own data, for `scripts/train_lora.py` |
+
+### API
+
+```
+POST /v1/chat/completions
+X-Frozen-User: jacob
+X-Frozen-Passphrase: ...
+{"messages":[{"role":"user","content":"hi"}], "frozen_wave":"data"}
+```
+
+The reply is a normal chat completion plus `frozen.route` (local or upstream),
+`frozen.learned`, and, if asked, `frozen.wave_wav_b64`.
+`POST /v1/wave/decode` with a WAV body returns the decoded tokens.
+Keep it on `127.0.0.1` unless it sits behind a VPN or TLS, because the
+passphrase travels in the request.
+
+## What is and isn't private
+
+- Vault files are encrypted; without the passphrase they are unreadable, and a
+  lost passphrase can't be recovered.
+- The server keeps an unlocked vault in memory for 15 idle minutes and logs no
+  prompts.
+- When a small device hands a question to your bigger node, that node sees the
+  question and the notes recalled for it. Use only nodes you own.
+- `frozen export` output is plain text. Keep it on your device.
+
+## Tests
+
+```bash
+python3 -m unittest -v tests/test_frozen.py
+```
+
+## License
+
+Apache 2.0. Model weights are downloaded separately and keep their own Apache
+2.0 license from Qwen.

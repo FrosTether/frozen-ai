@@ -1,0 +1,5 @@
+Frozen AI
+Copyright 2026 Jacob T. Frost (FrosTether) and Finux contributors
+
+Base model weights are not included. They are Qwen models by Alibaba Cloud,
+licensed under Apache 2.0 and downloaded separately from Hugging Face.
