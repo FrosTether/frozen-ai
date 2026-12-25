@@ -1,0 +1,203 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Frozen AI user guide</title>
+<meta name="claude:search" content="The user guide and home page for Frozen AI, an open source private assistant from the Finux project. It explains in plain words how the AI learns each person, keeps that memory encrypted on their own device, runs on old Android phones and small boards, and can speak in encrypted sound tones. Dark glacier-blue page with an illustration, steps with copyable commands, a device table and questions and answers.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;700&family=Inter:wght@400;600&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#f2fbff,#06222d);--band:light-dark(#d6f1fb,#0b3342);--ink:light-dark(#06222d,#e8f8ff);--soft:light-dark(#2f5866,#a9d3e2);--ice:light-dark(#0a7ea8,#8fe0ff);--hot:light-dark(#d8452a,#ff7a5c);--line:light-dark(#b5dceb,#1c4a5b)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:17px/1.6 Inter,system-ui,sans-serif;overflow-x:clip}
+h1,h2,h3{font-family:"Space Grotesk",system-ui,sans-serif;line-height:1.05;margin:0 0 .5em}
+h1{font-size:clamp(34px,6vw,52px)}h2{font-size:clamp(26px,4vw,38px);margin-top:.2em}h3{font-size:20px;line-height:1.25}
+p{margin:0 0 1em;max-width:68ch}a{color:var(--ice)}
+pre,.scroll{overflow-x:auto}code{overflow-wrap:anywhere;font:14px/1.5 ui-monospace,Menlo,monospace}
+html{scroll-padding-top:72px;scroll-behavior:smooth}
+@media(prefers-reduced-motion:reduce){html{scroll-behavior:auto}.wave path{animation:none!important}}
+.wrap{max-width:1240px;margin:0 auto;padding:0 20px}
+nav{position:sticky;top:0;z-index:5;background:var(--bg);border-bottom:1px solid var(--line)}
+nav .wrap{display:flex;gap:18px;align-items:center;overflow-x:auto;white-space:nowrap;padding-block:12px}
+nav b{font-family:"Space Grotesk";font-size:19px;margin-inline-end:auto}
+nav a{color:var(--soft);text-decoration:none;font-size:15px;flex:none}nav a:hover{color:var(--ink)}
+.hero{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.1fr);gap:32px;align-items:center;padding-block:48px 56px}
+.hero p{font-size:19px;color:var(--soft)}
+.btns{display:flex;flex-wrap:wrap;gap:12px;margin-top:22px}
+.btn{display:inline-flex;align-items:center;min-height:46px;padding:0 20px;border-radius:999px;font-weight:600;text-decoration:none;border:2px solid var(--ice);color:var(--ink)}
+.btn.main{background:var(--hot);border-color:var(--hot);color:#fff}
+.art{width:100%;height:auto;display:block}
+section{padding-block:56px;border-top:1px solid var(--line)}
+section.band{background:var(--band);border-top:0}
+.grid3{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:20px;margin-top:18px}
+.card{background:var(--bg);border:1px solid var(--line);border-radius:16px;padding:22px}
+.band .card{background:var(--bg)}
+.card p{color:var(--soft);margin:0}
+.big{font-family:"Space Grotesk";font-size:40px;color:var(--hot);line-height:1;margin-bottom:8px}
+ol.steps{list-style:none;padding:0;margin:20px 0 0;display:grid;gap:16px;counter-reset:s}
+ol.steps li{counter-increment:s;display:grid;grid-template-columns:44px minmax(0,1fr);gap:14px;align-items:start}
+ol.steps li::before{content:counter(s);width:44px;height:44px;border-radius:50%;background:var(--ice);color:var(--bg);display:grid;place-items:center;font-weight:700;font-family:"Space Grotesk"}
+.code{position:relative;background:light-dark(#06222d,#021319);color:#d9f4ff;border-radius:12px;padding:14px 92px 14px 16px;margin:8px 0 0}
+.code button{position:absolute;top:8px;right:8px;min-height:36px;padding:0 14px;border-radius:8px;border:1px solid #2d6274;background:#0b3342;color:#d9f4ff;font:600 14px Inter,sans-serif;cursor:pointer}
+.code button:focus-visible,.btn:focus-visible,nav a:focus-visible{outline:3px solid var(--hot);outline-offset:2px}
+table{width:100%;border-collapse:collapse;margin-top:18px;font-size:15px}
+th,td{text-align:start;padding:10px 12px;border-bottom:1px solid var(--line);vertical-align:top}
+th{font-family:"Space Grotesk";font-size:15px}
+.bar{height:10px;border-radius:5px;background:var(--ice)}
+.no{color:var(--hot);font-weight:600}
+details{border-bottom:1px solid var(--line);padding:14px 0}summary{cursor:pointer;font-weight:600;font-size:18px;min-height:30px}
+details p{margin:10px 0 0;color:var(--soft)}
+.note{font-size:14px;color:var(--soft)}
+footer{padding:36px 0 48px;color:var(--soft);font-size:14px;border-top:1px solid var(--line)}
+@media(max-width:860px){.hero,.grid3{grid-template-columns:minmax(0,1fr)}.hero{padding-block:28px 40px}}
+@media(max-width:600px){table{font-size:13px}.stack thead{display:none}.stack tr{display:grid;padding-block:10px;border-bottom:1px solid var(--line)}.stack td{display:flow-root;border:0;padding:3px 0;padding-inline-start:7em;text-align:start}.stack td::before{content:attr(data-l);float:inline-start;width:6.5em;margin-inline-start:-7em;white-space:normal;font-weight:600}.stack td:empty{display:none}}
+</style>
+<script>new MutationObserver(()=>{for(const c of document.querySelectorAll('.stack td:not([data-l])')){let i=0,p=c;while(p=p.previousElementSibling)i+=p.colSpan;c.dataset.l=c.closest('table').rows[0].cells[i]?.textContent||''}}).observe(document,{childList:true,subtree:true})</script>
+</head>
+<body>
+<nav><div class="wrap"><b>Frozen AI</b><a href="#grow">Does it grow?</a><a href="#private">Privacy</a><a href="#devices">Devices</a><a href="#start">Get started</a><a href="#tones">Tones</a><a href="#faq">Questions</a></div></nav>
+
+<header class="wrap hero">
+  <div>
+    <h1>An AI that learns you, and keeps it to itself.</h1>
+    <p>Frozen AI is the open source assistant from Finux. It runs on your own phone or computer, remembers what you teach it, and locks that memory with a passphrase only you know.</p>
+    <div class="btns"><a class="btn main" href="#start">Get started</a><a class="btn" href="#grow">How it grows</a></div>
+  </div>
+  <svg class="art" viewBox="0 0 560 400" role="img" aria-label="An old phone holding a locked memory vault sends encrypted sound waves to a computer running the bigger model">
+    <defs><linearGradient id="g" x1="0" x2="1"><stop offset="0" stop-color="#8fe0ff"/><stop offset="1" stop-color="#ff7a5c"/></linearGradient></defs>
+    <rect x="0" y="0" width="560" height="400" rx="28" fill="#0b3342"/>
+    <g fill="#8fe0ff" opacity=".18">
+      <circle cx="60" cy="50" r="3"/><circle cx="500" cy="70" r="2"/><circle cx="420" cy="30" r="3"/><circle cx="120" cy="350" r="2"/><circle cx="300" cy="370" r="3"/><circle cx="520" cy="330" r="2"/>
+    </g>
+    <!-- phone -->
+    <rect x="52" y="92" width="130" height="236" rx="20" fill="#06222d" stroke="#8fe0ff" stroke-width="4"/>
+    <rect x="66" y="114" width="102" height="180" rx="8" fill="#0f4153"/>
+    <circle cx="117" cy="310" r="7" fill="#8fe0ff"/>
+    <!-- vault on phone -->
+    <rect x="86" y="182" width="62" height="54" rx="8" fill="#ff7a5c"/>
+    <path d="M100 182v-14a17 17 0 0 1 34 0v14" fill="none" stroke="#ff7a5c" stroke-width="7"/>
+    <circle cx="117" cy="205" r="7" fill="#06222d"/><rect x="114" y="205" width="6" height="16" rx="3" fill="#06222d"/>
+    <text x="117" y="270" fill="#d9f4ff" font-family="Inter,sans-serif" font-size="14" text-anchor="middle">your vault</text>
+    <text x="117" y="138" fill="#8fe0ff" font-family="Inter,sans-serif" font-size="12" text-anchor="middle">0.8B model</text>
+    <!-- waves -->
+    <g class="wave" fill="none" stroke="url(#g)" stroke-width="5" stroke-linecap="round">
+      <path d="M200 200 q14 -40 28 0 t28 0 t28 0 t28 0 t28 0 t28 0"><animate attributeName="stroke-dashoffset" from="0" to="-56" dur="1.4s" repeatCount="indefinite"/></path>
+      <path d="M200 200 q14 -40 28 0 t28 0 t28 0 t28 0 t28 0 t28 0" opacity=".35" transform="translate(0 34) scale(1 .6)"/>
+    </g>
+    <text x="284" y="160" fill="#d9f4ff" font-family="Inter,sans-serif" font-size="14" text-anchor="middle">encrypted tones</text>
+    <!-- laptop -->
+    <rect x="388" y="130" width="140" height="100" rx="10" fill="#06222d" stroke="#8fe0ff" stroke-width="4"/>
+    <rect x="370" y="234" width="176" height="14" rx="7" fill="#8fe0ff"/>
+    <text x="458" y="176" fill="#8fe0ff" font-family="Inter,sans-serif" font-size="12" text-anchor="middle">your PC</text>
+    <text x="458" y="196" fill="#d9f4ff" font-family="Space Grotesk,sans-serif" font-size="18" text-anchor="middle">9B brain</text>
+    <!-- snowflake -->
+    <g transform="translate(458 316)" stroke="#d9f4ff" stroke-width="4" stroke-linecap="round">
+      <path d="M0 -34V34M-29 -17L29 17M-29 17L29 -17"/><path d="M-8 -26L0 -18L8 -26M-8 26L0 18L8 26"/>
+    </g>
+    <text x="458" y="378" fill="#a9d3e2" font-family="Inter,sans-serif" font-size="12" text-anchor="middle">base model stays frozen</text>
+  </svg>
+</header>
+
+<section id="grow" class="band"><div class="wrap">
+  <h2>Yes, it grows. Here is how.</h2>
+  <p>The model at its center stays the same for everyone, so nobody can teach it bad habits. What grows is everything around it.</p>
+  <div class="grid3">
+    <div class="card"><div class="big">1</div><h3>Your memory grows</h3><p>Say "remember: I work the morning shift" and it keeps that in your vault. It also searches your past chats for anything related when you ask something new.</p></div>
+    <div class="card"><div class="big">2</div><h3>The brain gets upgraded</h3><p>When a better open model comes out, Finux swaps it in. Your vault carries straight over, so it knows you on day one.</p></div>
+    <div class="card"><div class="big">3</div><h3>You stay in charge</h3><p>Say "forget: morning shift" to remove a note, or wipe everything at once. Nothing you teach it is mixed with anyone else's.</p></div>
+  </div>
+</div></section>
+
+<section id="private"><div class="wrap">
+  <h2>What stays private</h2>
+  <div class="grid3">
+    <div class="card"><h3>Locked on your device</h3><p>Your vault is one encrypted file (scrypt and AES-256-GCM). Without your passphrase it is unreadable, even to Finux.</p></div>
+    <div class="card"><h3>Never pooled</h3><p>There is no shared training pile. Each person's notes live in their own vault, under a file name that doesn't show who it belongs to.</p></div>
+    <div class="card"><h3>Frozen brain</h3><p>Each model file is pinned by its fingerprint. If someone swaps or edits it, Frozen AI refuses to run it.</p></div>
+  </div>
+  <p class="note" style="margin-top:18px">Two things to know: a lost passphrase can't be recovered, and when your phone hands a hard question to your own PC, that PC sees the question and the notes picked for it. Use only machines you own.</p>
+</div></section>
+
+<section id="devices" class="band"><div class="wrap">
+  <h2>Runs on what you already have</h2>
+  <p>A small device does what it can and hands harder questions to a bigger machine you own. If that machine is off, the small device answers by itself.</p>
+  <table class="stack">
+    <thead><tr><th>Device</th><th>Runs</th><th>Good for</th><th>Model size</th></tr></thead>
+    <tbody id="dev"></tbody>
+  </table>
+  <p class="note" style="margin-top:14px">Model sizes are the 4-bit files from Hugging Face. Speeds depend on the device and haven't been measured yet.</p>
+</div></section>
+
+<section id="start"><div class="wrap">
+  <h2>Get started</h2>
+  <p>On a PC, Raspberry Pi, or an Android phone with the Termux app, these three steps are all it takes.</p>
+  <ol class="steps">
+    <li><div><h3>Install</h3><p>From the Frozen AI folder, this picks the right model for your device, downloads it and starts it.</p><div class="code"><code>bash scripts/install.sh</code><button type="button">Copy</button></div></div></li>
+    <li><div><h3>Make your vault</h3><p>Choose a passphrase you will remember. Add <code>--light</code> on an old phone so it unlocks faster.</p><div class="code"><code>frozen init</code><button type="button">Copy</button></div></div></li>
+    <li><div><h3>Start chatting</h3><p>Type "remember: ..." any time to teach it something about you.</p><div class="code"><code>frozen chat</code><button type="button">Copy</button></div></div></li>
+  </ol>
+  <h3 style="margin-top:32px">Let your phone ask your PC</h3>
+  <p>Start the model on your PC so your home network can reach it, then point the phone at it.</p>
+  <div class="code"><code>frozen chat --upstream http://YOUR-PC-IP:8080/v1</code><button type="button">Copy</button></div>
+</div></section>
+
+<section id="tones" class="band"><div class="wrap">
+  <h2>Talking in tones</h2>
+  <p>Frozen AI can turn every answer into sound, so a phone, a watch or a tiny board can pass messages with no internet, just a speaker and a mic.</p>
+  <div class="grid3">
+    <div class="card"><h3>Plain tones</h3><p>Like Morse code: anyone with the decoder can read them. Fun to listen to, not private.</p></div>
+    <div class="card"><h3>Sealed tones</h3><p>The answer is encrypted first, then turned into sound. The sound only carries locked data, and changed tones fail to open.</p></div>
+    <div class="card"><h3>Pair once</h3><p>Two devices swap keys one time using X25519 plus ML-KEM-768, a post-quantum standard. Both screens show a check code; if the codes match, nobody is in the middle.</p></div>
+  </div>
+  <ol class="steps">
+    <li><div><h3>On the PC: share your public key</h3><div class="code"><code>frozen key mine --out pc.fzpk</code><button type="button">Copy</button></div></div></li>
+    <li><div><h3>On the phone: pair with it</h3><p>Send the key file over, or play it as sound with <code>frozen wave encode --send-file pc.fzpk --fast</code> (about 50 seconds).</p><div class="code"><code>frozen key join home pc.fzpk --out hello.fzkx</code><button type="button">Copy</button></div></div></li>
+    <li><div><h3>On the PC: accept and compare codes</h3><div class="code"><code>frozen key accept home hello.fzkx</code><button type="button">Copy</button></div></div></li>
+    <li><div><h3>Chat in sealed tones</h3><div class="code"><code>frozen chat --wave sealed --channel home</code><button type="button">Copy</button></div></div></li>
+  </ol>
+</div></section>
+
+<section id="faq"><div class="wrap">
+  <h2>Questions</h2>
+  <div id="qa"></div>
+</div></section>
+
+<footer><div class="wrap">Frozen AI is part of the Finux project and is open source under the Apache 2.0 license. It runs on Qwen open models from Alibaba Cloud, also Apache 2.0, downloaded separately.</div></footer>
+
+<script>
+{
+  const dev = [
+    ["ESP32, Arduino-class boards", "No model", "Playing and hearing tones, passing requests to your own machine", "", 0],
+    ["Old Android, 2 to 3 GB RAM", "Qwen3.5-0.8B", "Your vault, short answers, quick commands", "0.53 GB", 2],
+    ["Android 4 GB+, Raspberry Pi 5", "Qwen3.5-2B", "Everyday chat and summaries", "1.28 GB", 4],
+    ["PC with 16 GB RAM or an 8 GB GPU", "Qwen3.5-9B", "The main brain: chat, code, planning", "5.68 GB", 16],
+    ["PC or server with 48 GB+ RAM", "Qwen4-35B-A3B", "The newest and strongest open model on one box", "35.2 GB", 100]
+  ];
+  const esc = s => String(s).replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+  document.getElementById("dev").innerHTML = dev.map(([d, m, g, size, pct]) =>
+    `<tr><td><b>${esc(d)}</b></td><td>${m === "No model" ? `<span class="no">${esc(m)}</span>` : esc(m)}</td><td>${esc(g)}</td><td>${size ? `${esc(size)}<div class="bar" style="width:${Math.max(4, pct)}%"></div>` : ""}</td></tr>`).join("");
+
+  const qa = [
+    ["Do I need the internet?", "Only to download it the first time. After that it runs on your own device, and two devices can even talk by sound."],
+    ["Is the wave output a quantum wave function?", "No. It is ordinary sound made of sine tones. The model still picks one word piece at a time, and Frozen AI turns each piece into tones afterwards."],
+    ["Does turning answers into sound make it cheaper or faster?", "No. The work is the model choosing each next word piece. Sound is added after that. What makes it cheap is using a small model on a device you already own."],
+    ["What if I forget my passphrase?", "Your vault can't be opened, by you or anyone else. You can start a new vault, but the old notes are gone. Write it down somewhere safe."],
+    ["Can an ESP32 run Frozen AI?", "Not the language model; it has far too little memory. It can be the ears and mouth, playing and hearing tones, and pass requests to your phone or PC."],
+    ["Is the 0.8B phone model smart?", "It is good for short answers, commands and finding your own notes. It slips on long reasoning and math, which is why harder questions go to your bigger machine when it's on."],
+    ["Can other people use Frozen AI?", "Yes. Each person gets their own vault, locked with their own passphrase. Nobody can read anyone else's."]
+  ];
+  document.getElementById("qa").innerHTML = qa.map(([q, a]) => `<details><summary>${esc(q)}</summary><p>${esc(a)}</p></details>`).join("");
+
+  document.addEventListener("click", async e => {
+    const b = e.target.closest(".code button"); if (!b) return;
+    const text = b.parentElement.querySelector("code").textContent;
+    try { await navigator.clipboard.writeText(text); b.textContent = "Copied"; }
+    catch { b.textContent = "Select it"; }
+    setTimeout(() => b.textContent = "Copy", 1600);
+  });
+}
+</script>
+</body>
+</html>
