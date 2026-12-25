@@ -29,6 +29,9 @@ own encrypted vault on their own device.
   tones, costing about 3 extra seconds of sound. Changed or forged tones fail to
   open. Both devices show a check code at pairing; if the codes differ, someone
   is in the middle. A shared passphrase also works for quick tests.
+- **Dual use:** the same machine can run a FrostQore verifying node and the
+  IceLynx viewer at low priority next to the model (`frozen node run`), on the
+  zero-value test network only for now. See [docs/dual-use.md](docs/dual-use.md).
 - **OpenAI-compatible server** (`frozen serve`) so Liberty or any chat front end
   can use Frozen AI as one of its models.
 
@@ -54,6 +57,7 @@ Then `frozen init` (creates your vault) and `frozen chat`.
 | `frozen wave encode --text "..." --seal-channel NAME` (or `--seal-pass`) | encrypt, then turn into tones |
 | `frozen wave encode --send-file their.fzpk --fast` / `wave decode x.wav --raw-out f` | send a key or handshake by sound (about 50 s) |
 | `frozen chat --wave sealed --channel NAME` | every reply saved as encrypted tones |
+| `frozen node run --bin-dir DIR` / `frozen node status` | run a FrostQore node + IceLynx next to the AI (test network) |
 | `frozen pin MODEL` / `frozen verify MODEL` | freeze a model file and check it later |
 | `frozen export out.jsonl` | your own data, for `scripts/train_lora.py` |
 

@@ -57,7 +57,7 @@ footer{padding:36px 0 48px;color:var(--soft);font-size:14px;border-top:1px solid
 <script>new MutationObserver(()=>{for(const c of document.querySelectorAll('.stack td:not([data-l])')){let i=0,p=c;while(p=p.previousElementSibling)i+=p.colSpan;c.dataset.l=c.closest('table').rows[0].cells[i]?.textContent||''}}).observe(document,{childList:true,subtree:true})</script>
 </head>
 <body>
-<nav><div class="wrap"><b>Frozen AI</b><a href="#grow">Does it grow?</a><a href="#private">Privacy</a><a href="#devices">Devices</a><a href="#start">Get started</a><a href="#tones">Tones</a><a href="#faq">Questions</a></div></nav>
+<nav><div class="wrap"><b>Frozen AI</b><a href="#grow">Does it grow?</a><a href="#private">Privacy</a><a href="#devices">Devices</a><a href="#start">Get started</a><a href="#tones">Tones</a><a href="#chain">Chain</a><a href="#faq">Questions</a></div></nav>
 
 <header class="wrap hero">
   <div>
@@ -160,7 +160,14 @@ footer{padding:36px 0 48px;color:var(--soft);font-size:14px;border-top:1px solid
   </ol>
 </div></section>
 
-<section id="faq"><div class="wrap">
+<section id="chain"><div class="wrap">
+  <h2>Help the FrostQoin chain</h2>
+  <p>The machine running Frozen AI can also run a FrostQore node, which checks every block, and the IceLynx viewer. They run at the lowest priority on one core, so the AI keeps the rest of the machine.</p>
+  <div class="code"><code>frozen node run --bin-dir /path/to/frost-qore/target/release</code><button type="button">Copy</button></div>
+  <p class="note" style="margin-top:12px">For now this runs only the zero-value rehearsal network, on your machine only. Running a node doesn't earn coins in the current FrostQore code.</p>
+</div></section>
+
+<section id="faq" class="band"><div class="wrap">
   <h2>Questions</h2>
   <div id="qa"></div>
 </div></section>

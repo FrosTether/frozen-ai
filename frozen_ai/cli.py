@@ -201,6 +201,25 @@ def cmd_key(a):
             print(f"{name:16} check code {ch['code']}")
 
 
+def cmd_node(a):
+    from . import node as N
+    if a.action == "status":
+        try:
+            st = N.status(a.port)
+        except (OSError, N.NodeError) as e:
+            sys.exit(f"no node answering on 127.0.0.1:{a.port}: {e}")
+        print(f"{st['network']}: next height {st['next_height']}, {st['blocks']} blocks, issued {st['issued']}")
+        return
+    if not a.bin_dir:
+        sys.exit("give --bin-dir: the folder with qoin-node and icelynx from a frost-qore build")
+    cfg = N.NodeConfig(bin_dir=Path(a.bin_dir), network=a.network, port=a.port,
+                       viewer=None if a.no_viewer else a.viewer, cores=a.cores)
+    try:
+        N.run(cfg)
+    except N.NodeError as e:
+        sys.exit(f"error: {e}")
+
+
 def cmd_export(a):
     n = Vault.open(_user(a), _pass()).export_training(Path(a.out))
     print(f"Wrote {n} examples to {a.out}. It is NOT encrypted: keep it on your own device.")
@@ -265,6 +284,16 @@ def main(argv=None):
     s.add_argument("file", nargs="?", help="their public key (join) or handshake (accept)")
     s.add_argument("--out", default="frozen.fzpk")
     s.set_defaults(fn=cmd_key)
+
+    s = sub.add_parser("node", help="dual use: run a FrostQore verifying node + IceLynx next to the AI (test network only)")
+    s.add_argument("action", choices=["run", "status"])
+    s.add_argument("--bin-dir", help="folder with qoin-node and icelynx")
+    s.add_argument("--network", default="OM-REHEARSAL")
+    s.add_argument("--port", type=int, default=35534)
+    s.add_argument("--viewer", default="127.0.0.1:8088")
+    s.add_argument("--no-viewer", action="store_true")
+    s.add_argument("--cores", type=int, default=1, help="CPU cores the node may use")
+    s.set_defaults(fn=cmd_node)
 
     s = sub.add_parser("export", help="write your own data as JSONL for a personal adapter"); s.add_argument("out"); s.set_defaults(fn=cmd_export)
     s = sub.add_parser("pin", help="record a model file's SHA-256"); s.add_argument("model"); s.set_defaults(fn=cmd_pin)

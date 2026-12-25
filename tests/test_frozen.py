@@ -124,6 +124,61 @@ class SealTests(unittest.TestCase):
         self.assertNotEqual(S.channel_code(key_a), S.channel_code(S.accept(b.identity(), kx)))
 
 
+def fake_qoin_node(network="OM-REHEARSAL"):
+    """Speaks qoin-node's framing (b'QDEV' + u32 length + text) and answers status."""
+    import socket, struct
+    srv = socket.socket(); srv.bind(("127.0.0.1", 0)); srv.listen(4)
+
+    def loop():
+        while True:
+            try:
+                c, _ = srv.accept()
+            except OSError:
+                return
+            with c:
+                head = c.recv(8)
+                n = struct.unpack(">I", head[4:])[0]
+                cmd = c.recv(n).decode()
+                reply = f"{network} {'ab' * 32} 42 {'cd' * 32} 561.54561540 9000 41" if cmd == "status" else "ERR unknown"
+                c.sendall(b"QDEV" + struct.pack(">I", len(reply)) + reply.encode())
+    threading.Thread(target=loop, daemon=True).start()
+    return srv, srv.getsockname()[1]
+
+
+class NodeTests(unittest.TestCase):
+    def test_status_over_node_framing(self):
+        from frozen_ai import node as N
+        srv, port = fake_qoin_node()
+        try:
+            st = N.status(port)
+            self.assertEqual((st["network"], st["next_height"], st["blocks"]), ("OM-REHEARSAL", 42, 41))
+            with self.assertRaises(N.NodeError):
+                N.rpc(port, "balance x")
+        finally:
+            srv.close()
+
+    def test_only_test_network_and_loopback(self):
+        from frozen_ai import node as N
+        bins = Path(TMP) / "bins"; bins.mkdir(exist_ok=True)
+        for b in ("qoin-node", "icelynx"):
+            (bins / b).write_text("#!/bin/sh\n")
+        N.NodeConfig(bin_dir=bins).check()
+        for net in ("QOIN-RC", "QTST", "OM-SHARED"):
+            with self.assertRaises(N.NodeError):
+                N.NodeConfig(bin_dir=bins, network=net).check()
+        with self.assertRaises(N.NodeError):
+            N.NodeConfig(bin_dir=bins, viewer="0.0.0.0:8088").check()
+        os.environ["QOIN_PUBLIC_ADDR"] = "0.0.0.0:47101"; os.environ["QOIN_PEERS"] = "1.2.3.4:1"
+        try:
+            env = N._child_env()
+            self.assertNotIn("QOIN_PUBLIC_ADDR", env); self.assertNotIn("QOIN_PEERS", env)
+        finally:
+            del os.environ["QOIN_PUBLIC_ADDR"], os.environ["QOIN_PEERS"]
+        node_cmd, viewer_cmd = N.command(N.NodeConfig(bin_dir=bins))
+        self.assertEqual(node_cmd[-3:], [str(N.NodeConfig(bin_dir=bins).data_dir), "35534", "OM-REHEARSAL"])
+        self.assertEqual(viewer_cmd[1:3], ["--http", "127.0.0.1:8088"])
+
+
 class VaultTests(unittest.TestCase):
     def test_encrypt_teach_recall_forget(self):
         p = Path(TMP) / "v1.vault"
