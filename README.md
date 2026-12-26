@@ -11,7 +11,8 @@ own encrypted vault on their own device.
 - **Private learning:** per-user vault, scrypt + AES-256-GCM, one file per user
   with a hashed name. Teach it with `remember: ...`, remove with `forget: ...`.
   Recall is plain BM25 search, so it works on a phone with no extra model.
-  Nothing is pooled; `frozen export` writes your own data for an optional
+  Nothing is pooled unless you give a specific example yourself (see
+  [the test token](docs/token.md)); `frozen export` writes your own data for an optional
   personal LoRA adapter only when you run it.
 - **Runs on your devices, in pieces:** an old Android or Pi keeps the vault and
   answers easy turns with a tiny model; hard turns go to your own PC on the
@@ -32,6 +33,10 @@ own encrypted vault on their own device.
 - **Dual use:** the same machine can run a FrostQore verifying node and the
   IceLynx viewer at low priority next to the model (`frozen node run`), on the
   zero-value test network only for now. See [docs/dual-use.md](docs/dual-use.md).
+- **Encrypted training set and test token (prototype):** choose an example to
+  give, and it's encrypted to one trainer. Accepted examples earn FZT, a test
+  token with no value, notarized by a FrostQore icelinker. See
+  [docs/token.md](docs/token.md).
 - **OpenAI-compatible server** (`frozen serve`) so Liberty or any chat front end
   can use Frozen AI as one of its models.
 
@@ -65,6 +70,7 @@ source .venv/bin/activate && frozen init && frozen chat
 | `frozen wave encode --send-file their.fzpk --fast` / `wave decode x.wav --raw-out f` | send a key or handshake by sound (about 50 s) |
 | `frozen chat --wave sealed --channel NAME` | every reply saved as encrypted tones |
 | `frozen node run --bin-dir DIR` / `frozen node status` | run a FrostQore node + IceLynx next to the AI (test network) |
+| `frozen token give` / `review` / `accept` / `check` | the encrypted training set and FZT test token ([docs/token.md](docs/token.md)) |
 | `frozen pin MODEL` / `frozen verify MODEL` | freeze a model file and check it later |
 | `frozen export out.jsonl` | your own data, for `scripts/train_lora.py` |
 
@@ -98,7 +104,7 @@ passphrase travels in the request.
 ## Tests
 
 ```bash
-python3 -m unittest -v tests/test_frozen.py
+python3 -m unittest discover -s tests -v
 ```
 
 ## License
