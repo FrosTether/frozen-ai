@@ -25,6 +25,7 @@ from .engine import Engine
 from .router import Router
 from .seal import SealError
 from .vault import Vault, VaultError, WrongPassphrase
+from .worker import WorkerIdentity, build_manifest, sign_receipt
 
 IDLE_LOCK_S = 15 * 60  # an unlocked vault is dropped from memory after 15 idle minutes
 
@@ -54,7 +55,24 @@ class VaultCache:
         return v, lk
 
 
-def make_handler(router: Router, cache: VaultCache, model_name: str):
+def make_handler(
+    router: Router,
+    cache: VaultCache,
+    model_name: str,
+    worker: WorkerIdentity | None = None,
+    model_sha256: str | None = None,
+    worker_endpoint: str = "http://127.0.0.1:8723",
+    worker_tier: str = "public",
+):
+    if worker is not None:
+        # Validate configured claims before accepting requests. Restrict worker
+        # mode to a local model; an upstream response must not be signed as ours.
+        if router.local is None or router.upstream is not None:
+            raise ValueError("worker mode requires a local-only model backend")
+        router.local.restrict_to_loopback()
+        build_manifest(worker, endpoint=worker_endpoint, model_name=model_name,
+                       model_sha256=model_sha256, tier=worker_tier)
+
     class Handler(BaseHTTPRequestHandler):
         server_version = "FrozenAI/0.1"
 
@@ -78,6 +96,17 @@ def make_handler(router: Router, cache: VaultCache, model_name: str):
         def do_GET(self):
             if self.path.rstrip("/") == "/v1/models":
                 return self._send(200, {"object": "list", "data": [{"id": model_name, "object": "model", "owned_by": "finux"}]})
+            if self.path.rstrip("/") == "/v1/worker/manifest":
+                if not worker:
+                    return self._send(404, {"error": "worker mode not enabled"})
+                m = build_manifest(
+                    worker,
+                    endpoint=worker_endpoint,
+                    model_name=model_name,
+                    model_sha256=model_sha256,
+                    tier=worker_tier,  # type: ignore[arg-type]
+                )
+                return self._send(200, m.to_dict())
             if self.path.rstrip("/") == "/health":
                 return self._send(200, {"ok": True})
             self._send(404, {"error": "not found"})
@@ -112,6 +141,8 @@ def make_handler(router: Router, cache: VaultCache, model_name: str):
                 prompt = next((m.get("content") for m in reversed(msgs) if m.get("role") == "user"), None)
                 if not isinstance(prompt, str) or not prompt.strip():
                     return self._send(400, {"error": "no user message"})
+                if req.get("frozen_receipt") is True and worker is None:
+                    return self._send(400, {"error": "worker mode not enabled"})
                 vault, lk = cache.get(user, pw)
                 with lk:
                     rep = Engine(vault, router).ask(prompt, max_tokens=int(req.get("max_tokens") or 512),
@@ -124,6 +155,18 @@ def make_handler(router: Router, cache: VaultCache, model_name: str):
                     "frozen": {"route": rep.route, "learned": rep.learned, "forgot": rep.forgot,
                                "tokens": len(rep.tokens)},
                 }
+                if worker and req.get("frozen_receipt") is True:
+                    rcpt = sign_receipt(
+                        worker,
+                        request_id=out["id"],
+                        model_name=model_name,
+                        model_sha256=model_sha256,
+                        prompt_text=prompt,
+                        output_text=rep.text,
+                        input_tokens=max(1, len(prompt) // 4),
+                        output_tokens=len(rep.tokens),
+                    )
+                    out["frozen"]["receipt"] = rcpt.to_dict()
                 mode = req.get("frozen_wave")
                 if mode in ("data", "music", "sealed"):
                     if mode == "sealed":
@@ -148,6 +191,19 @@ def make_handler(router: Router, cache: VaultCache, model_name: str):
     return Handler
 
 
-def serve(router: Router, host: str = "127.0.0.1", port: int = 8723, model_name: str = "frozen-ai") -> ThreadingHTTPServer:
-    httpd = ThreadingHTTPServer((host, port), make_handler(router, VaultCache(), model_name))
-    return httpd
+def serve(router: Router, host: str = "127.0.0.1", port: int = 8723, model_name: str = "frozen-ai", *,
+          worker: WorkerIdentity | None = None, model_sha256: str | None = None) -> ThreadingHTTPServer:
+    # This feature adds a local, opt-in receipt interface, not public discovery.
+    if worker is not None and host not in ("127.0.0.1", "localhost"):
+        raise ValueError("worker mode is loopback-only")
+    if worker is None:
+        return ThreadingHTTPServer((host, port), make_handler(router, VaultCache(), model_name))
+    # Resolve ephemeral ports before constructing the signed manifest.
+    httpd = ThreadingHTTPServer(("127.0.0.1", port), BaseHTTPRequestHandler)
+    try:
+        endpoint = f"http://127.0.0.1:{httpd.server_address[1]}"
+        httpd.RequestHandlerClass = make_handler(router, VaultCache(), model_name, worker, model_sha256, endpoint)
+        return httpd
+    except Exception:
+        httpd.server_close()
+        raise

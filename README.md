@@ -105,3 +105,41 @@ python3 -m unittest -v tests/test_frozen.py
 
 Apache 2.0. Model weights are downloaded separately and keep their own Apache
 2.0 license from Qwen.
+
+### Optional local validator-worker receipts (OM-REHEARSAL)
+
+Worker mode is disabled by default. It is a local-only integration interface,
+not a validator registry, proof of inference, payment system, or mainnet node.
+Start your own local model server with a model artifact you trust, then run:
+
+```bash
+frozen pin /path/to/model.gguf
+frozen serve --worker --model-file /path/to/model.gguf --model-name your-backend-model-id
+```
+
+The server checks the model file against the saved pin before starting and uses
+the supplied model name with the local backend. It cannot attest that another
+process actually loaded that file. Worker mode refuses upstream routes and
+non-loopback listeners; confidential-enclave claims are disabled. The separate
+worker key is stored at `$FROZEN_HOME/worker_key.pem` (default
+`~/.frozen-ai/worker_key.pem`), created privately with mode 0600 on POSIX. This
+is a classical Ed25519 signature key, not a post-quantum wallet or spend key.
+Keep it private and don't commit it.
+
+- `GET /v1/worker/manifest` returns signed, self-attested worker metadata only
+  when enabled. Verify against a separately trusted public key.
+- Add `"frozen_receipt": true` to an authenticated chat completion to obtain
+  a signed receipt in `frozen.receipt`. Otherwise no receipt is emitted.
+  Prompt/output digests are checks over plaintext known by the recipient, not
+  encryption or anonymity: short predictable text can be guessed against
+  hashes. Keep receipts private and off-chain. Counts are estimates of input
+  characters divided by four and output stream pieces, **not billable model
+  tokens**. A valid signature does not establish that a model ran, a validator
+  is authorized, a node tip is current, or a claim is fresh.
+- `verify_manifest(..., expected_pubkey=...)` and
+  `verify_receipt(..., expected_pubkey=...)` check the signed formats and a
+  caller-pinned worker key. Consumers must additionally check request linkage
+  and freshness/replay rules before relying on a receipt. No money or chain
+  state is changed.
+
+Run all tests with `python3 -m unittest discover -s tests -v`.
