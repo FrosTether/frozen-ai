@@ -114,12 +114,38 @@ def cmd_serve(a):
     from .server import serve
     if a.host not in ("127.0.0.1", "localhost", "::1"):
         print("Warning: passphrases travel in each request; only listen beyond this device behind a VPN or TLS.")
-    httpd = serve(_router(a), a.host, a.port)
+    router = _router(a)
+    try:
+        if a.worker:
+            from .integrity import sha256_file, verify
+            from .worker import WorkerIdentity
+            if a.host not in ("127.0.0.1", "localhost") or router.local is None or router.upstream is not None:
+                raise ValueError("worker mode requires loopback and no upstream model")
+            router.local.restrict_to_loopback()
+            if not a.model_file or not a.model_name:
+                raise ValueError("--worker requires --model-file and --model-name")
+            ok, result = verify(Path(a.model_file))
+            if not ok:
+                raise ValueError(result)
+            digest = sha256_file(Path(a.model_file))
+            if result != f"OK {digest}":
+                raise ValueError("model changed during verification")
+            router.local.model = a.model_name
+            httpd = serve(router, a.host, a.port, a.model_name,
+                          worker=WorkerIdentity.load_or_create(), model_sha256=digest)
+        else:
+            if a.model_file or a.model_name:
+                raise ValueError("--model-file and --model-name require --worker")
+            httpd = serve(router, a.host, a.port)
+    except (ValueError, OSError) as e:
+        sys.exit(f"Frozen AI: {e}")
     print(f"Frozen AI listening on http://{a.host}:{a.port}/v1 (OpenAI-compatible). Ctrl-C to stop.")
     try:
         httpd.serve_forever()
     except KeyboardInterrupt:
         pass
+    finally:
+        httpd.server_close()
 
 
 def _wave_pass(confirm: bool = False) -> str:
@@ -262,6 +288,9 @@ def main(argv=None):
         else:
             s.add_argument("--host", default="127.0.0.1")
             s.add_argument("--port", type=int, default=8723)
+            s.add_argument("--worker", action="store_true", help="enable local self-attested rehearsal receipts")
+            s.add_argument("--model-file", help="locally pinned model artifact; required with --worker")
+            s.add_argument("--model-name", help="backend model name; required with --worker")
         s.set_defaults(fn=fn)
 
     s = sub.add_parser("wave", help="turn text into tones or decode a WAV")

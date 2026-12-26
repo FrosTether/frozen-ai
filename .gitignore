@@ -6,3 +6,5 @@ frozen-waves/
 *.jsonl
 *.vault
 .venv/
+worker_key.pem
+.worker-key-*
