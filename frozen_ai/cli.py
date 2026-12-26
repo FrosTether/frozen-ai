@@ -246,6 +246,155 @@ def cmd_node(a):
         sys.exit(f"error: {e}")
 
 
+def _load_json(path) -> dict:
+    import json
+    return json.loads(Path(path).read_text("utf-8"))
+
+
+def _save_json(path, obj) -> None:
+    from .token import _write, canonical
+    _write(Path(path), canonical(obj) + b"\n")
+
+
+def _examples(a, v) -> list:
+    if a.ask or a.answer:
+        if not (a.ask and a.answer):
+            sys.exit("give both --ask and --answer")
+        return [[{"role": "user", "content": a.ask}, {"role": "assistant", "content": a.answer}]]
+    if a.file:
+        import json
+        return [json.loads(line)["messages"] for line in Path(a.file).read_text("utf-8").splitlines() if line.strip()]
+    sys.exit("give --ask and --answer, or --file examples.jsonl")
+
+
+def cmd_token(a):
+    from . import token as T
+    from .node import NodeError
+    try:
+        _token(a, T)
+    except (T.TokenError, NodeError, KeyError) as e:
+        sys.exit(f"error: {e}")
+    except ConnectionError as e:
+        sys.exit(f"error: no test-chain node on 127.0.0.1:{a.port} ({e})")
+
+
+OUT_NAMES = {"start": "frozen-token-invite.json", "give": "contribution.json", "withdraw": "withdrawal.json",
+             "send": "transfer.json", "dataset": "training-set.jsonl"}
+
+
+def _notarize(a, led, T) -> dict:
+    """Icelink for a hash of the ledger until a block carries it. A block keeps
+    only the 32 best proofs, so one proof could be crowded out; keep making them."""
+    import subprocess
+    import time
+    if not a.bin_dir:
+        sys.exit("not on the chain yet. Give --bin-dir (the folder with frostweaver) to make the icelinker proofs")
+    print("Making icelinker proofs until a block carries this ledger. It usually takes five to ten minutes.", flush=True)
+    proof = subprocess.Popen([str(Path(a.bin_dir) / "frostweaver"), str(a.port), T.anchor_lock(led.state.tip), "--icelink"],
+                             stdout=subprocess.DEVNULL)
+    try:
+        for _ in range(4 * 60):
+            time.sleep(15)
+            rec = led.find_anchor(a.port)
+            if rec:
+                return rec
+            if proof.poll() is not None:
+                break
+        sys.exit("no block carried this ledger yet; run the command again")
+    finally:
+        proof.terminate()
+        proof.wait()
+
+
+def _token(a, T):
+    act = a.action
+    a.out = a.out or OUT_NAMES.get(act)
+    if act == "check":  # needs no vault
+        led = T.Ledger(a.ledger)
+        st = led.state
+        print(f"{len(st.hashes)} entries, all signatures and rules are good.")
+        print(f"Issued {T.show(st.issued)} of {T.show(T.CAP)} FZT. {len(st.accepted())} examples accepted.")
+        if a.no_node:
+            print("Not checked against the chain (--no-node).")
+        else:
+            print(f"{led.check_chain(a.port)} block reference(s) match your own node.")
+            if st.settled and not (st.anchors and st.anchors[-1][0] >= st.settled[-1][0]):
+                print("The last settlement is not notarized on the chain yet.")
+        return
+
+    if act == "anchor":
+        led = T.Ledger(a.ledger)
+        v = Vault.open(_user(a), _pass())
+        rec = led.find_anchor(a.port) or _notarize(a, led, T)
+        wallet = T.Wallet.from_vault(v)
+        led = T.Ledger(a.ledger)  # it may have grown while we waited
+        led.append(wallet.sign(rec), wallet)
+        print(f"Block {rec['height']} notarizes this ledger up to entry {rec['upto']}.")
+        return
+
+    v = Vault.open(_user(a), _pass())
+    if act == "address":
+        print(T.Wallet.from_vault(v).address)
+    elif act == "start":
+        led = T.Ledger.create(a.ledger, v, a.port, gap=a.gap)
+        _save_json(a.out, led.invite())
+        print(f"Started a test token ledger in {a.ledger}. No FZT exists yet.")
+        print(f"Send {a.out} to people who want to contribute. Its code is {T.invite_code(led.state)}; tell them that separately.")
+    elif act == "give":
+        invite = T.read_invite(_load_json(a.invite))
+        examples = _examples(a, v)
+        for ex in examples:
+            T.check_messages(ex)
+            for m in ex:
+                print(f"  {m['role']}: {m['content']}")
+            print()
+            found = T.private_things(ex)
+            if found and not a.allow_private:
+                sys.exit(f"This looks like it contains {', '.join(found)}. Remove it, or add --allow-private if you are sure.")
+        print(f"The trainer with code {T.invite_code(invite)} will be able to read this and train a model on it.")
+        print("You can withdraw it later, but a model already trained on it can't unlearn it.")
+        if not a.yes and input("Share it? Type yes: ").strip().lower() != "yes":
+            sys.exit("Nothing was shared.")
+        _save_json(a.out, T.contribute(examples, invite, v))
+        print(f"Encrypted {len(examples)} example(s) into {a.out}. Send that file to the trainer.")
+    elif act == "given":
+        for g in v.data.get("token_given", []):
+            print(f"{g['blob'][:12]}  {g['text']}")
+    elif act == "withdraw":
+        _save_json(a.out, T.withdraw(a.what[0] if a.what else "", v))
+        print(f"Send {a.out} to the trainer. They must delete that example and stop using it.")
+    elif act == "send":
+        if len(a.what) != 2:
+            sys.exit("usage: frozen token send ADDRESS AMOUNT --ledger DIR --out FILE")
+        _save_json(a.out, T.transfer(a.what[0], T.parse_amount(a.what[1]), T.Ledger(a.ledger).state, v))
+        print(f"Signed. Send {a.out} to the trainer to put it in the ledger.")
+    elif act == "balance":
+        who = a.what[0] if a.what else T.Wallet.from_vault(v).address
+        print(f"{T.show(T.Ledger(a.ledger).state.balances.get(who, 0))} FZT (test token, no value)")
+    elif act == "receive":
+        led = T.Ledger(a.ledger)
+        for name in a.what:
+            print(led.receive(_load_json(name), v))
+    elif act == "review":
+        led = T.Ledger(a.ledger)
+        blobs = led.waiting()
+        for blob, score in led.scores(blobs, v).items():
+            print(f"[{blob[:12]}] new phrases: {score}")
+            for m in led.read(blob, v):
+                print(f"  {m['role']}: {m['content']}")
+        print(f"{len(blobs)} waiting.")
+    elif act == "accept":
+        led = T.Ledger(a.ledger)
+        for blob, paid in led.settle(a.what, v, a.port).items():
+            print(f"[{blob[:12]}] " + (f"{T.show(paid)} FZT" if paid else "rejected: nothing new in it"))
+        print("Now notarize it: frozen token anchor")
+    elif act == "reject":
+        print(f"Rejected and deleted {T.Ledger(a.ledger).reject(a.what, v)} example(s).")
+    elif act == "dataset":
+        print(f"Wrote {T.Ledger(a.ledger).export(Path(a.out), v)} examples to {a.out}. "
+              "It is NOT encrypted: delete it after training.")
+
+
 def cmd_export(a):
     n = Vault.open(_user(a), _pass()).export_training(Path(a.out))
     print(f"Wrote {n} examples to {a.out}. It is NOT encrypted: keep it on your own device.")
@@ -323,6 +472,24 @@ def main(argv=None):
     s.add_argument("--no-viewer", action="store_true")
     s.add_argument("--cores", type=int, default=1, help="CPU cores the node may use")
     s.set_defaults(fn=cmd_node)
+
+    s = sub.add_parser("token", help="prototype FZT test token: give encrypted training examples, review and pay for them")
+    s.add_argument("action", choices=["start", "receive", "review", "accept", "reject", "anchor", "dataset",
+                                      "give", "given", "withdraw", "address", "balance", "send", "check"])
+    s.add_argument("what", nargs="*", help="files (receive), example ids (accept, reject, withdraw), or ADDRESS AMOUNT (send)")
+    s.add_argument("--ledger", default="frozen-token", help="ledger folder")
+    s.add_argument("--port", type=int, default=35534, help="your own OM-REHEARSAL node")
+    s.add_argument("--invite", default="frozen-token-invite.json", help="give: the trainer's invite file")
+    s.add_argument("--ask", help="give: the question")
+    s.add_argument("--answer", help="give: the answer the model should learn")
+    s.add_argument("--file", help='give: JSONL, one {"messages": [...]} per line')
+    s.add_argument("--yes", action="store_true", help="give: skip the question")
+    s.add_argument("--allow-private", action="store_true", help="give: share even if it looks private")
+    s.add_argument("--out", help="file to write")
+    s.add_argument("--bin-dir", help="anchor: folder with frostweaver")
+    s.add_argument("--gap", type=int, default=12, help="start: blocks between settlements")
+    s.add_argument("--no-node", action="store_true", help="check: skip the chain")
+    s.set_defaults(fn=cmd_token)
 
     s = sub.add_parser("export", help="write your own data as JSONL for a personal adapter"); s.add_argument("out"); s.set_defaults(fn=cmd_export)
     s = sub.add_parser("pin", help="record a model file's SHA-256"); s.add_argument("model"); s.set_defaults(fn=cmd_pin)
