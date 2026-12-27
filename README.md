@@ -149,3 +149,60 @@ Keep it private and don't commit it.
   state is changed.
 
 Run all tests with `python3 -m unittest discover -s tests -v`.
+
+### Phase 1 worker orchestration: synthetic sample-only listener
+
+To opt in as an operator on your own machine, use a pinned local model as
+above and add `--worker-sample`:
+
+```bash
+frozen serve --worker --worker-sample --host 127.0.0.1 --port 8723 \
+  --local http://127.0.0.1:8080/v1 --model-file /path/to/model.gguf \
+  --model-name your-backend-model-id
+```
+
+The process binds IPv4 loopback even when the provided host is `localhost`.
+This sample-only listener retains health, models and signed manifest endpoints,
+but rejects chat, wave and other POST paths. There is no user vault, Engine,
+history, recalled notes or private prompt involved. Do not directly expose
+this port publicly. An operator's separately configured authenticated relay,
+if used, must expose only the manifest and sample endpoints to its authorized gateway;
+the worker never fetches remote endpoints from a manifest.
+
+The gateway sends a fresh challenge via `POST /v1/worker/sample` with
+`Content-Type: application/json` and an exact one-property object:
+
+```json
+{"nonce":"0123456789abcdef0123456789abcdef"}
+```
+
+Use a freshly generated unpredictable nonce in practice. It must be exactly
+32 lowercase hexadecimal characters. Additional fields, duplicate properties,
+private vault headers and oversized or chunked request bodies are rejected.
+The worker calls the explicit loopback model directly with a single public
+prompt (no proxy or HTTP redirect):
+
+```text
+Repeat exactly the following string, without quotes or spaces:
+<nonce>
+```
+
+Inference is limited to 64 requested generation tokens and a 10-second
+wall-clock deadline, with bounded SSE response bytes and one in-flight sample
+per process. Non-completion, timeout, malformed output or anything other than
+the exact nonce yields no receipt. Success returns only
+`{"receipt": <signed v1 InferenceReceipt>}`. The receipt contains the nonce as
+`request_id`, SHA-256 of the exact UTF-8 prompt, SHA-256 of the exact UTF-8
+nonce output, the operator-pinned model identifier/digest, selected worker
+signature/key and timestamp. Counts are still estimates/stream-piece counts.
+No raw generated output is returned.
+
+The worker does not persist challenges or provide replay prevention. The
+gateway must consume its own single-use challenges atomically with expiration
+and verify the pinned worker key, expected model digest/name, exact request
+nonce and prompt/output hashes, timestamps, full signature and rehearsal
+network. A repeated local challenge can yield a new signed receipt; only the
+gateway may decide whether a receipt is fresh. The signature remains a
+self-attestation and is not proof of inference, enclave execution, network
+membership, work performed or payment. This route grants no QOIN, modifies no
+chain state and is not a mining or billing endpoint.
