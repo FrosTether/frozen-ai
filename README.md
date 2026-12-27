@@ -206,3 +206,50 @@ gateway may decide whether a receipt is fresh. The signature remains a
 self-attestation and is not proof of inference, enclave execution, network
 membership, work performed or payment. This route grants no QOIN, modifies no
 chain state and is not a mining or billing endpoint.
+
+#### Optional local rehearsal-node status binding
+
+To bind the sample worker's signed metadata to an observed local
+**OM-REHEARSAL** node, separately opt in with `--worker-node-port`. It requires
+both `--worker` and `--worker-sample`; the ordinary worker/chat interface
+cannot enable it.
+
+```bash
+frozen serve --worker --worker-sample --host 127.0.0.1 --port 8723 \
+  --local http://127.0.0.1:8080/v1 --model-file /path/to/model.gguf \
+  --model-name your-backend-model-id --worker-node-port 35534
+```
+
+The configured node must already be listening on numeric IPv4 loopback; the
+worker does not start, configure or connect it to peers. It opens only the
+fixed port, sends only the QDEV-framed read-only `status` command, and checks
+seven canonical fields, including the current v3 rehearsal network ID
+`51f0fe8daeb58d7b664a95bb287f79a7e9476bb2d11a80ac19f491773a4809ed`.
+That ID is pinned in source and cannot be overridden to enable another
+network. The frame and each field are bounded, with a two-second total
+RPC deadline. A fresh observation is made for each signed manifest and
+after each successful synthetic inference before signing its receipt.
+The observed tip alone populates the existing signed `node_tip` field.
+An empty rehearsal node reports its own network ID as its tip.
+
+If the optional binding is configured but unavailable or invalid, manifest
+and sample requests fail with HTTP 503 and **no signed object** (no cached
+tip and no silent downgrade). Without the flag, both retain `node_tip: null`
+and do not contact a node. Allow up to two additional seconds for the status
+RPC after inference. No RPC mutation, wallet, chain files, keys, mining, or
+consensus operation is performed.
+
+A signed tip is a worker's claim about a local status response, not an
+attestation of synchronization, valid proof of work, validator membership or
+even that the peer was an authentic qoin-node process. A gateway may display
+the claimed tip, but must use an independently trusted chain reference before
+drawing any synchronization or consensus conclusion. No node-tip observation
+authorizes any payment or QOIN reward.
+
+The status protocol and integration tests run with a loopback QDEV fixture.
+To additionally check a real compiled node using a disposable empty
+OM-REHEARSAL data directory (no genesis or mining), use:
+
+```bash
+FROZEN_TEST_QOIN_NODE=/path/to/qoin-node python3 -m unittest discover -s tests -v
+```

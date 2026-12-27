@@ -28,6 +28,7 @@ from .seal import SealError
 from .vault import Vault, VaultError, WrongPassphrase
 from .worker import WorkerIdentity, build_manifest, sign_receipt
 from . import worker_sample as WS
+from . import worker_node as WN
 
 IDLE_LOCK_S = 15 * 60  # an unlocked vault is dropped from memory after 15 idle minutes
 
@@ -66,9 +67,14 @@ def make_handler(
     worker_endpoint: str = "http://127.0.0.1:8723",
     worker_tier: str = "public",
     worker_sample: bool = False,
+    worker_node_port: int | None = None,
 ):
     if worker_sample and worker is None:
         raise ValueError("sample mode requires worker mode")
+    if worker_node_port is not None:
+        if not worker_sample or worker is None:
+            raise ValueError("worker node port requires sample-only worker mode")
+        WN.validate_port(worker_node_port)
     if not worker_sample and cache is None:
         raise ValueError("chat mode requires vault cache")
     sample_slot = threading.BoundedSemaphore(1)
@@ -109,12 +115,19 @@ def make_handler(
             if self.path.rstrip("/") == "/v1/worker/manifest":
                 if not worker:
                     return self._send(404, {"error": "worker mode not enabled"})
+                try:
+                    node_tip = WN.observe_status(worker_node_port).tip if worker_node_port is not None else None
+                except WN.NodeStatusError:
+                    # Never return a stale tip or unsigned/missing fallback
+                    # when local status binding has been explicitly requested.
+                    return self._send(503, {"error": "local rehearsal node status unavailable or invalid"})
                 m = build_manifest(
                     worker,
                     endpoint=worker_endpoint,
                     model_name=model_name,
                     model_sha256=model_sha256,
                     tier=worker_tier,  # type: ignore[arg-type]
+                    node_tip=node_tip,
                 )
                 return self._send(200, m.to_dict())
             if self.path.rstrip("/") == "/health":
@@ -172,7 +185,10 @@ def make_handler(
                 return 400, {"error": "invalid sample challenge"}
             try:
                 result = WS.issue_sample(router.local, worker, model_name=model_name,
-                                         model_sha256=model_sha256, nonce=nonce)
+                                         model_sha256=model_sha256, nonce=nonce,
+                                         worker_node_port=worker_node_port)
+            except WN.NodeStatusError:
+                return 503, {"error": "local rehearsal node status unavailable or invalid"}
             except WS.SampleTimeout:
                 return 504, {"error": "local sample timed out"}
             except WS.SampleMismatch:
@@ -269,19 +285,25 @@ def make_handler(
 
 def serve(router: Router, host: str = "127.0.0.1", port: int = 8723, model_name: str = "frozen-ai", *,
           worker: WorkerIdentity | None = None, model_sha256: str | None = None,
-          worker_sample: bool = False) -> ThreadingHTTPServer:
+          worker_sample: bool = False, worker_node_port: int | None = None) -> ThreadingHTTPServer:
     # This feature adds a local, opt-in receipt interface, not public discovery.
     if worker is not None and host not in ("127.0.0.1", "localhost"):
         raise ValueError("worker mode is loopback-only")
     if worker_sample and worker is None:
         raise ValueError("sample mode requires worker mode")
+    if worker_node_port is not None:
+        if not worker_sample or worker is None:
+            raise ValueError("worker node port requires sample-only worker mode")
+        WN.validate_port(worker_node_port)
     if worker is None:
         return ThreadingHTTPServer((host, port), make_handler(router, VaultCache(), model_name))
     # Resolve ephemeral ports before constructing the signed manifest.
     httpd = ThreadingHTTPServer(("127.0.0.1", port), BaseHTTPRequestHandler)
     try:
         endpoint = f"http://127.0.0.1:{httpd.server_address[1]}"
-        httpd.RequestHandlerClass = make_handler(router, None if worker_sample else VaultCache(), model_name, worker, model_sha256, endpoint, worker_sample=worker_sample)
+        httpd.RequestHandlerClass = make_handler(
+            router, None if worker_sample else VaultCache(), model_name, worker,
+            model_sha256, endpoint, worker_sample=worker_sample, worker_node_port=worker_node_port)
         return httpd
     except Exception:
         httpd.server_close()

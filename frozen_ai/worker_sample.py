@@ -15,6 +15,7 @@ from urllib.parse import urlsplit
 
 from .backend import Backend
 from .worker import WorkerIdentity, sign_receipt
+from . import worker_node as WN
 
 SAMPLE_PATH = "/v1/worker/sample"
 SAMPLE_PREFIX = "Repeat exactly the following string, without quotes or spaces:\n"
@@ -189,15 +190,20 @@ def _local_completion(backend: Backend, *, nonce: str, prompt: str) -> tuple[str
 
 
 def issue_sample(backend: Backend, worker: WorkerIdentity, *, model_name: str,
-                 model_sha256: str, nonce: str) -> dict:
+                 model_sha256: str, nonce: str, worker_node_port: int | None = None) -> dict:
     # Validate independently of the web handler, and never route through Engine.
     if not isinstance(nonce, str) or not _NONCE.fullmatch(nonce):
         raise ValueError("invalid sample challenge")
     validate_sample_backend(backend, model_name)
+    if worker_node_port is not None:
+        WN.validate_port(worker_node_port)
     prompt = SAMPLE_PREFIX + nonce
     output, pieces = _local_completion(backend, nonce=nonce, prompt=prompt)
+    # Observe fresh status after successful inference. If the configured node
+    # is invalid/unavailable, never sign a receipt with a stale or absent tip.
+    node_tip = WN.observe_status(worker_node_port).tip if worker_node_port is not None else None
     receipt = sign_receipt(worker, request_id=nonce, model_name=model_name,
                            model_sha256=model_sha256, prompt_text=prompt,
                            output_text=output, input_tokens=max(1, len(prompt) // 4),
-                           output_tokens=pieces)
+                           output_tokens=pieces, node_tip=node_tip)
     return {"receipt": receipt.to_dict()}
