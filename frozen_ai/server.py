@@ -130,6 +130,8 @@ def make_handler(
                     else:
                         toks = [c.decode("utf-8", errors="replace") for c in chunks]
                     return self._send(200, {"tokens": toks, "text": "".join(toks), "sealed": S.is_sealed(blob)})
+                if self.path.rstrip("/").startswith("/v1/dino/"):
+                    return self._dino(self.path.rstrip("/")[len("/v1/dino/"):])
                 if self.path.rstrip("/") != "/v1/chat/completions":
                     return self._send(404, {"error": "not found"})
                 user = self.headers.get("X-Frozen-User")
@@ -145,7 +147,7 @@ def make_handler(
                     return self._send(400, {"error": "worker mode not enabled"})
                 vault, lk = cache.get(user, pw)
                 with lk:
-                    rep = Engine(vault, router).ask(prompt, max_tokens=int(req.get("max_tokens") or 512),
+                    rep = Engine(vault, router, act=req.get("frozen_act") is True).ask(prompt, max_tokens=int(req.get("max_tokens") or 512),
                                                     temperature=float(req.get("temperature") or 0.7))
                 out = {
                     "id": "chatcmpl-" + uuid.uuid4().hex[:12], "object": "chat.completion",
@@ -155,6 +157,10 @@ def make_handler(
                     "frozen": {"route": rep.route, "learned": rep.learned, "forgot": rep.forgot,
                                "tokens": len(rep.tokens)},
                 }
+                if rep.dino or rep.dino_error:
+                    from .dino import summary
+                    out["frozen"]["dino"] = summary(rep.dino) if rep.dino else None
+                    out["frozen"]["dino_error"] = rep.dino_error
                 if worker and req.get("frozen_receipt") is True:
                     rcpt = sign_receipt(
                         worker,
@@ -187,6 +193,39 @@ def make_handler(
                 return self._send(502, {"error": str(e)})
             except Exception as e:  # never drop the connection without an answer
                 return self._send(500, {"error": f"{type(e).__name__}: {e}"})
+
+        def _dino(self, op: str):
+            """dido over HTTP, for an app's Approve card. Running a request needs the passphrase typed
+            again in the body ("dido_passphrase"), apart from the headers a chat app sends anyway."""
+            from .dino import ActError, Dino, summary
+            user, pw = self.headers.get("X-Frozen-User"), self.headers.get("X-Frozen-Passphrase")
+            if not user or not pw:
+                return self._send(401, {"error": "send X-Frozen-User and X-Frozen-Passphrase"})
+            req = json.loads(self._body() or b"{}")
+            vault, lk = cache.get(user, pw)
+            with lk:
+                d = Dino(vault)
+                try:
+                    if op == "pending":
+                        return self._send(200, {"pending": [summary(x) for x in d.pending()]})
+                    if op == "log":
+                        return self._send(200, {"log": d.log()})
+                    if op == "deny":
+                        d.deny(str(req.get("id") or ""))
+                        return self._send(200, {"ok": True})
+                    if op == "undo":
+                        return self._send(200, d.undo(req.get("run") or None))
+                    if op == "run":
+                        typed = req.get("dido_passphrase")
+                        if not isinstance(typed, str) or not typed:
+                            return self._send(401, {"error": "dido: type your passphrase to approve"})
+                        only = req.get("only")
+                        only = [int(x) for x in only] if isinstance(only, list) else None
+                        run = d.run(str(req.get("id") or ""), typed, only=only)
+                        return self._send(200, {"run": run["id"], "done": run["done"]})
+                except ActError as e:
+                    return self._send(400, {"error": str(e)})
+            return self._send(404, {"error": "not found"})
 
     return Handler
 

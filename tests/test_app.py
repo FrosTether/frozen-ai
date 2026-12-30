@@ -19,6 +19,7 @@ from test_frozen import fake_model  # noqa: E402
 class AppTests(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
+        self.old_home = os.environ.get("FROZEN_HOME")
         os.environ["FROZEN_HOME"] = self.tmp.name
         from frozen_ai import app as A
         self.A = A
@@ -33,7 +34,10 @@ class AppTests(unittest.TestCase):
         self.model.shutdown()
         self.app.stop()
         self.tmp.cleanup()
-        os.environ.pop("FROZEN_HOME", None)
+        if self.old_home is None:
+            os.environ.pop("FROZEN_HOME", None)
+        else:
+            os.environ["FROZEN_HOME"] = self.old_home
 
     def call(self, name, args=None, origin=None):
         req = urllib.request.Request(self.base + "/app/" + name, data=json.dumps(args or {}).encode(),

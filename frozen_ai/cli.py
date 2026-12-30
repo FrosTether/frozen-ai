@@ -73,8 +73,10 @@ def cmd_forget(a):
 def cmd_chat(a):
     from .engine import Engine
     v = Vault.open_or_create(_user(a), _pass())
-    eng = Engine(v, _router(a))
+    eng = Engine(v, _router(a), act=a.act)
     print("Frozen AI. Type 'remember: ...' to teach it, 'forget: ...' to remove a note, Ctrl-D to quit.")
+    if a.act:
+        print("Actions are on: Frozen AI can ask to do things, and dido asks for your passphrase before any of it runs.")
     n = 0
     while True:
         try:
@@ -96,6 +98,15 @@ def cmd_chat(a):
         if rep.forgot:
             tag += f", forgot {rep.forgot}"
         print(tag + "]")
+        if rep.dino_error:
+            print(f"[dido] Frozen AI asked for something dido won't run: {rep.dino_error}")
+        if rep.dino:
+            from .dido import ask_and_run
+            from .dino import ActError, Dino
+            try:
+                ask_and_run(Dino(v), rep.dino)
+            except ActError as e:
+                print(f"[dido] {e}")
         if a.wave:
             n += 1
             if a.wave == "sealed":
@@ -435,6 +446,7 @@ def main(argv=None):
         s.add_argument("--prefer", choices=["auto", "local", "upstream"], default="auto")
         if name == "chat":
             s.add_argument("--max-tokens", type=int, default=512)
+            s.add_argument("--act", action="store_true", help="let Frozen AI ask for dino/act actions (dido asks you first)")
             s.add_argument("--wave", choices=["data", "music", "sealed"])
             s.add_argument("--channel", help="paired channel for --wave sealed")
             s.add_argument("--wave-dir", default="frozen-waves")
@@ -494,6 +506,11 @@ def main(argv=None):
     s.add_argument("--gap", type=int, default=12, help="start: blocks between settlements")
     s.add_argument("--no-node", action="store_true", help="check: skip the chain")
     s.set_defaults(fn=cmd_token)
+
+    s = sub.add_parser("dido", help="approve Frozen AI's dino/act requests, like sudo (same as the dido command)")
+    s.add_argument("rest", nargs=argparse.REMAINDER)
+    s.set_defaults(fn=lambda a: __import__("frozen_ai.dido", fromlist=["main"]).main(
+        (["--user", a.user] if a.user else []) + a.rest))
 
     s = sub.add_parser("export", help="write your own data as JSONL for a personal adapter"); s.add_argument("out"); s.set_defaults(fn=cmd_export)
     s = sub.add_parser("pin", help="record a model file's SHA-256"); s.add_argument("model"); s.set_defaults(fn=cmd_pin)

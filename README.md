@@ -37,6 +37,11 @@ own encrypted vault on their own device.
   give, and it's encrypted to one trainer. Accepted examples earn FZT, a test
   token with no value, notarized by a FrostQore icelinker. See
   [docs/token.md](docs/token.md).
+- **Acts only with your OK (dino/act + dido):** Frozen AI answers in user mode
+  and can't change anything. When you ask it to do something, it writes a
+  dino/act request, and `dido` (like sudo) shows each step and runs nothing until
+  you type your vault passphrase. Every run has Undo. See
+  [docs/dino-act.md](docs/dino-act.md).
 - **OpenAI-compatible server** (`frozen serve`) so Liberty or any chat front end
   can use Frozen AI as one of its models.
 
@@ -70,6 +75,8 @@ source .venv/bin/activate && frozen init && frozen chat
 | `frozen init [--light]` | create your encrypted vault (`--light` unlocks faster on old phones) |
 | `frozen teach TEXT` / `facts` / `recall QUERY` / `forget TEXT` / `forget --all` | manage what it knows about you |
 | `frozen chat [--upstream URL] [--wave data\|music]` | chat; saves each reply as a WAV with `--wave` |
+| `frozen chat --act` | chat where Frozen AI may ask to do things; `dido` asks for your passphrase first |
+| `dido list` / `show ID` / `run ID` / `deny ID` / `undo` / `log` | approve, refuse or undo Frozen AI's requests, like sudo ([docs/dino-act.md](docs/dino-act.md)) |
 | `frozen serve [--port 8723]` | local OpenAI-compatible API with per-user memory |
 | `frozen wave encode --text "..."` / `frozen wave decode file.wav` | tones to and from text |
 | `frozen key mine` / `key join NAME their.fzpk` / `key accept NAME hello.fzkx` / `key list` | pair two devices for encrypted tones |

@@ -45,6 +45,7 @@ from .backend import Backend, BackendError
 from .engine import Engine
 from .integrity import pin, verify
 from .router import Router
+from .dino import Dino, summary  # imported here too so the Windows build bundles it
 from .vault import Vault, VaultError, WrongPassphrase, frozen_home, vault_path
 
 APP_PORT = 8724      # the page and /app/* (this computer only)
@@ -89,7 +90,7 @@ def local_ip() -> str:
 class Settings:
     def __init__(self, path: Path):
         self.path = path
-        self.data = {"tier": None, "user": None, "pc_url": "", "pc_code": "", "lan": False, "lan_code": ""}
+        self.data = {"tier": None, "user": None, "pc_url": "", "pc_code": "", "lan": False, "lan_code": "", "act": False}
         if path.exists():
             try:
                 self.data.update(json.loads(path.read_text("utf-8")))
@@ -157,6 +158,7 @@ class App:
             "vault_exists": bool(user) and vault_path(user).exists(),
             "pc_url": self.settings["pc_url"] or "",
             "pc_set": bool(self.settings["pc_url"]),
+            "act": bool(self.settings["act"]),
             "lan": {"on": bool(self.lan_server), "address": f"http://{local_ip()}:{LAN_PORT}" if self.lan_server else "",
                     "code": self.settings["lan_code"] if self.lan_server else ""},
         }
@@ -312,10 +314,41 @@ class App:
 
     def chat(self, prompt: str, on_token) -> dict:
         v = self._need_vault()
-        eng = Engine(v, self.router())
+        eng = Engine(v, self.router(), act=bool(self.settings["act"]))
         rep = eng.ask(prompt, on_token=on_token, max_tokens=700)
         self.last_tokens = rep.tokens
-        return {"route": rep.route, "learned": rep.learned, "forgot": rep.forgot}
+        out = {"route": rep.route, "learned": rep.learned, "forgot": rep.forgot}
+        if rep.dino:
+            out["dino"] = summary(rep.dino)
+        if rep.dino_error:
+            out["dino_error"] = rep.dino_error
+        return out
+
+    # ------------------------------------------------------------ dido (approve actions, like sudo)
+    def _dino(self):
+        return Dino(self._need_vault())
+
+    def dido_pending(self) -> dict:
+        return {"pending": [summary(p) for p in self._dino().pending()]}
+
+    def dido_run(self, rid: str, passphrase: str, only=None) -> dict:
+        only = [int(x) for x in only] if isinstance(only, list) and only else None
+        run = self._dino().run(rid, passphrase, only=only)
+        return {"run": run["id"], "done": run["done"]}
+
+    def dido_deny(self, rid: str) -> dict:
+        self._dino().deny(rid)
+        return {"ok": True}
+
+    def dido_undo(self, run_id: str | None = None) -> dict:
+        return self._dino().undo(run_id or None)
+
+    def dido_log(self) -> dict:
+        return {"log": self._dino().log()}
+
+    def set_act(self, on: bool) -> dict:
+        self.settings.update(act=bool(on))
+        return self.status()
 
     def facts(self) -> dict:
         return {"facts": [{"id": f["id"], "text": f["text"]} for f in self._need_vault().facts]}
@@ -397,6 +430,12 @@ CALLS = {
     "set_pc": lambda app, a: app.set_pc(a.get("url", ""), a.get("code", "")),
     "set_lan": lambda app, a: app.set_lan(bool(a.get("on"))),
     "new_lan_code": lambda app, a: app.new_lan_code(),
+    "set_act": lambda app, a: app.set_act(bool(a.get("on"))),
+    "dido_pending": lambda app, a: app.dido_pending(),
+    "dido_run": lambda app, a: app.dido_run(a.get("id", ""), a.get("pass", ""), a.get("only")),
+    "dido_deny": lambda app, a: app.dido_deny(a.get("id", "")),
+    "dido_undo": lambda app, a: app.dido_undo(a.get("run")),
+    "dido_log": lambda app, a: app.dido_log(),
 }
 
 

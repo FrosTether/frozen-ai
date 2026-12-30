@@ -48,6 +48,15 @@
   #composer textarea { min-height:90px; resize:vertical; }
   .fact { display:flex; justify-content:space-between; align-items:center; gap:12px; border-bottom:2px solid var(--line); padding:10px 0; }
   .hidden { display:none !important; }
+  /* dido: the approval card, like sudo asking for your password. Big and hard to miss. */
+  .dido { background:var(--yellow); border:5px solid var(--line); border-radius:18px; padding:18px; margin:6px 0 14px; }
+  .dido h3 { margin:0 0 8px; font-size:26px; }
+  .dido .step { display:flex; gap:14px; align-items:flex-start; border-top:3px solid var(--line); padding:12px 0; }
+  .dido .step input { width:38px; height:38px; flex:none; margin:2px 0 0; accent-color:var(--blue); }
+  .dido .step b { display:block; }
+  .dido .why { color:var(--muted); font-size:19px; }
+  .dido p { white-space:pre-wrap; }
+  .dido.done { background:#c8f7d4; } .dido.no { background:#eee; }
   code, .code { font-family: ui-monospace, Consolas, monospace; background:var(--yellow); padding:2px 8px; border-radius:8px; font-weight:700; }
 </style>
 </head>
@@ -153,6 +162,11 @@
         <p>Address: <span class="code" id="lanAddr"></span></p>
         <p>Code: <span class="code" id="lanCode"></span></p>
       </div>
+    </div>
+    <div class="card" id="actCard">
+      <h3>Actions (dido)</h3>
+      <p class="hint">When this is on, Frozen AI can ask to do things for you, like make a file in your workspace or remember a note. It can't do any of it by itself: a yellow card shows each step, and nothing runs until you type your vault passphrase, like sudo. Every run has an Undo.</p>
+      <div class="row"><button id="actBtn">Turn on</button></div>
     </div>
     <div class="card">
       <div class="row"><button id="lockBtn">Lock my vault</button><button id="quitBtn" class="danger hidden">Quit Frozen AI</button></div>
@@ -274,9 +288,50 @@ async function send() {
     let tag = where; if (fin.learned) tag += " · remembered: " + fin.learned; if (fin.forgot) tag += ` · forgot ${fin.forgot} note(s)`;
     m.append(el("span", { className: "tag" }, tag));
     m.append(toneButtons());
+    if (fin.dino_error) m.append(el("span", { className: "tag" }, "dido won't run what it asked for: " + fin.dino_error));
+    if (fin.dino) { const c = didoCard(fin.dino); m.after(c); c.scrollIntoView({ block: "end" }); }
   } catch (e) { body.textContent = text; err(e.message); }
   finally { busy = false; $("send").disabled = false; $("prompt").focus(); }
 }
+// ---------------------------------------------------------------- dido (approve actions, like sudo)
+function didoCard(plan) {
+  const c = el("div", { className: "dido" });
+  c.append(el("h3", {}, "🔒 dido: Frozen AI asks to do this"));
+  if (plan.goal) c.append(el("p", {}, plan.goal));
+  const boxes = [];
+  for (const s of plan.steps) {
+    const row = el("label", { className: "step" }); const box = el("input", { type: "checkbox", checked: true });
+    boxes.push([s.n, box]);
+    const txt = el("span"); txt.append(el("b", {}, s.n + ". " + s.preview)); if (s.why) txt.append(el("span", { className: "why" }, "Why: " + s.why));
+    row.append(box, txt); c.append(row);
+  }
+  c.append(el("label", { htmlFor: "dp-" + plan.id }, "Type your vault passphrase to approve the ticked steps"));
+  const pw = el("input", { type: "password", id: "dp-" + plan.id, autocomplete: "off" });
+  const go = el("button", { className: "primary" }, "Approve and run"), later = el("button", {}, "Not now"), no = el("button", { className: "danger" }, "Say no");
+  const row = el("div", { className: "row" }); row.style.marginTop = "12px"; row.append(go, later, no); c.append(pw, row);
+  go.onclick = () => safe(async () => {
+    const only = boxes.filter(([, b]) => b.checked).map(([n]) => n);
+    if (!only.length) throw new Error("Tick at least one step, or press Say no.");
+    if (!pw.value) throw new Error("Type your vault passphrase to approve.");
+    go.disabled = true; go.textContent = "Running…";
+    try { const r = await call("dido_run", { id: plan.id, pass: pw.value, only }); pw.value = ""; didoDone(c, r); }
+    finally { go.disabled = false; go.textContent = "Approve and run"; }
+  });
+  later.onclick = () => { c.className = "dido no"; c.replaceChildren(el("p", {}, "Not run. It's still waiting, and you can approve it later with: dido run " + plan.id)); };
+  no.onclick = () => safe(async () => { await call("dido_deny", { id: plan.id }); c.className = "dido no"; c.replaceChildren(el("p", {}, "You said no. Nothing ran.")); });
+  return c;
+}
+function didoDone(c, r) {
+  c.className = "dido done";
+  const undo = el("button", {}, "Undo");
+  c.replaceChildren(el("h3", {}, "Done"), el("p", {}, r.done.join("\n")), undo);
+  undo.onclick = () => safe(async () => {
+    const u = await call("dido_undo", { run: r.run });
+    c.className = "dido no";
+    c.replaceChildren(el("p", {}, u.kept ? `Undone, except ${u.kept} change(s) that were edited since, so I left those as they are.` : "Undone. Everything is back the way it was."));
+  });
+}
+
 function toneButtons() {
   const box = el("div", { className: "tones row" });
   const out = el("div", { style: "width:100%" });
@@ -333,7 +388,10 @@ function fillSettings() {
   $("lanBtn").textContent = st.lan.on ? "Turn off" : "Turn on"; $("lanBtn").classList.toggle("on", st.lan.on);
   $("lanInfo").classList.toggle("hidden", !st.lan.on); $("lanNew").classList.toggle("hidden", !st.lan.on);
   $("lanAddr").textContent = st.lan.address; $("lanCode").textContent = st.lan.code;
+  $("actCard").classList.toggle("hidden", !isPc);   // the phone app doesn't have dido yet
+  $("actBtn").textContent = st.act ? "Turn off" : "Turn on"; $("actBtn").classList.toggle("on", !!st.act);
 }
+$("actBtn").onclick = () => safe(async () => { st = await call("set_act", { on: !st.act }); fillSettings(); });
 $("changeTier").onclick = () => showSetup();
 $("savePc").onclick = () => safe(async () => { st = await call("set_pc", { url: $("pcUrl").value, code: $("pcCode").value }); $("pcCode").value = ""; fillSettings(); chip(); $("pcSaved").textContent = st.pc_set ? "Saved. Hard questions now go to your PC when it's on." : ""; });
 $("clearPc").onclick = () => safe(async () => { st = await call("set_pc", { url: "", code: "" }); fillSettings(); chip(); });
