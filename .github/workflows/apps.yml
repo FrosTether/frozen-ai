@@ -2,14 +2,16 @@
 #   - Windows: FrozenAI-Setup-<version>.exe (installer) and a portable .zip
 #   - Android: FrozenAI-<version>-debug.apk
 # Each build bundles llama.cpp's llama-server, built here from a pinned tag.
-# The files appear as downloads on the workflow run. Nothing is published
-# as a release by this workflow.
+# The files appear as downloads on the workflow run. When a release is
+# published on GitHub, the same files are also attached to that release.
 name: Apps (Windows and Android)
 
 on:
   pull_request:
   push:
     branches: [main]
+  release:
+    types: [published]
   workflow_dispatch:
 
 permissions:
@@ -157,3 +159,21 @@ jobs:
           name: FrozenAI-Android
           path: FrozenAI-*-debug.apk
           if-no-files-found: error
+
+  attach-to-release:
+    if: github.event_name == 'release'
+    needs: [tests, windows, android]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: files
+          merge-multiple: true
+      - name: Attach the files to the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          ls -la files
+          gh release upload "${{ github.event.release.tag_name }}" files/* --clobber --repo "${{ github.repository }}"
