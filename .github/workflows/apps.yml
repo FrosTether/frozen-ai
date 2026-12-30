@@ -88,7 +88,8 @@ jobs:
         run: |
           ISCC="/c/Program Files (x86)/Inno Setup 6/ISCC.exe"
           if [ ! -f "$ISCC" ]; then choco install innosetup -y --no-progress >/dev/null; fi
-          bash packaging/ci-run.sh "Inno Setup" "$ISCC" "/DAppVersion=$APP_VERSION" packaging/windows/FrozenAI.iss
+          # MSYS_NO_PATHCONV: stop Git Bash from turning /DAppVersion=... into a file path
+          MSYS_NO_PATHCONV=1 bash packaging/ci-run.sh "Inno Setup" "$ISCC" "/DAppVersion=$APP_VERSION" 'packaging\windows\FrozenAI.iss'
           (cd dist && 7z a -tzip "FrozenAI-$APP_VERSION-portable-win64.zip" FrozenAI >/dev/null)
           ls -la dist
 
