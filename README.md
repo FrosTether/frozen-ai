@@ -11,7 +11,8 @@ own encrypted vault on their own device.
 - **Private learning:** per-user vault, scrypt + AES-256-GCM, one file per user
   with a hashed name. Teach it with `remember: ...`, remove with `forget: ...`.
   Recall is plain BM25 search, so it works on a phone with no extra model.
-  Nothing is pooled; `frozen export` writes your own data for an optional
+  Nothing is pooled unless you give a specific example yourself (see
+  [the test token](docs/token.md)); `frozen export` writes your own data for an optional
   personal LoRA adapter only when you run it.
 - **Runs on your devices, in pieces:** an old Android or Pi keeps the vault and
   answers easy turns with a tiny model; hard turns go to your own PC on the
@@ -32,6 +33,10 @@ own encrypted vault on their own device.
 - **Dual use:** the same machine can run a FrostQore verifying node and the
   IceLynx viewer at low priority next to the model (`frozen node run`), on the
   zero-value test network only for now. See [docs/dual-use.md](docs/dual-use.md).
+- **Encrypted training set and test token (prototype):** choose an example to
+  give, and it's encrypted to one trainer. Accepted examples earn FZT, a test
+  token with no value, notarized by a FrostQore icelinker. See
+  [docs/token.md](docs/token.md).
 - **OpenAI-compatible server** (`frozen serve`) so Liberty or any chat front end
   can use Frozen AI as one of its models.
 
@@ -41,11 +46,17 @@ own encrypted vault on their own device.
 bash scripts/install.sh
 ```
 
-Then `frozen init` (creates your vault) and `frozen chat`.
+It installs Frozen AI into a `.venv` folder inside the repo, never system-wide,
+so Debian/Ubuntu's "externally-managed-environment" rule doesn't get in the way.
+If Python can't make that folder, it tells you the one package to install
+(`sudo apt install python3-venv`). Then:
 
-The script puts everything under `~/.frozen-ai`: a private Python venv (so
-newer Ubuntu/Debian don't refuse `pip`), the model, and llama.cpp, which it
-builds from source if `llama-server` isn't installed. That build needs
+```bash
+source .venv/bin/activate && frozen init && frozen chat
+```
+
+The model, and llama.cpp if it has to be built, go under `~/.frozen-ai`.
+llama.cpp is built from source when `llama-server` isn't installed. That build needs
 `git cmake build-essential` and takes about 3–10 minutes the first time; the
 script tells you the exact `apt`/`dnf`/`pacman`/`pkg` command if anything is
 missing. A broken download continues where it stopped when you run the
@@ -72,6 +83,7 @@ asking the best big model, fewer sine tones, Twitch data, compute rewards).
 | `frozen wave encode --send-file their.fzpk --fast` / `wave decode x.wav --raw-out f` | send a key or handshake by sound (about 50 s) |
 | `frozen chat --wave sealed --channel NAME` | every reply saved as encrypted tones |
 | `frozen node run --bin-dir DIR` / `frozen node status` | run a FrostQore node + IceLynx next to the AI (test network) |
+| `frozen token give` / `review` / `accept` / `check` | the encrypted training set and FZT test token ([docs/token.md](docs/token.md)) |
 | `frozen pin MODEL` / `frozen verify MODEL` | freeze a model file and check it later |
 | `frozen export out.jsonl` | your own data, for `scripts/train_lora.py` |
 
@@ -105,10 +117,48 @@ passphrase travels in the request.
 ## Tests
 
 ```bash
-python3 -m unittest -v tests/test_frozen.py
+python3 -m unittest discover -s tests -v
 ```
 
 ## License
 
 Apache 2.0. Model weights are downloaded separately and keep their own Apache
 2.0 license from Qwen.
+
+### Optional local validator-worker receipts (OM-REHEARSAL)
+
+Worker mode is disabled by default. It is a local-only integration interface,
+not a validator registry, proof of inference, payment system, or mainnet node.
+Start your own local model server with a model artifact you trust, then run:
+
+```bash
+frozen pin /path/to/model.gguf
+frozen serve --worker --model-file /path/to/model.gguf --model-name your-backend-model-id
+```
+
+The server checks the model file against the saved pin before starting and uses
+the supplied model name with the local backend. It cannot attest that another
+process actually loaded that file. Worker mode refuses upstream routes and
+non-loopback listeners; confidential-enclave claims are disabled. The separate
+worker key is stored at `$FROZEN_HOME/worker_key.pem` (default
+`~/.frozen-ai/worker_key.pem`), created privately with mode 0600 on POSIX. This
+is a classical Ed25519 signature key, not a post-quantum wallet or spend key.
+Keep it private and don't commit it.
+
+- `GET /v1/worker/manifest` returns signed, self-attested worker metadata only
+  when enabled. Verify against a separately trusted public key.
+- Add `"frozen_receipt": true` to an authenticated chat completion to obtain
+  a signed receipt in `frozen.receipt`. Otherwise no receipt is emitted.
+  Prompt/output digests are checks over plaintext known by the recipient, not
+  encryption or anonymity: short predictable text can be guessed against
+  hashes. Keep receipts private and off-chain. Counts are estimates of input
+  characters divided by four and output stream pieces, **not billable model
+  tokens**. A valid signature does not establish that a model ran, a validator
+  is authorized, a node tip is current, or a claim is fresh.
+- `verify_manifest(..., expected_pubkey=...)` and
+  `verify_receipt(..., expected_pubkey=...)` check the signed formats and a
+  caller-pinned worker key. Consumers must additionally check request linkage
+  and freshness/replay rules before relying on a receipt. No money or chain
+  state is changed.
+
+Run all tests with `python3 -m unittest discover -s tests -v`.

@@ -135,8 +135,8 @@ footer{padding:36px 0 48px;color:var(--soft);font-size:14px;border-top:1px solid
   <p>On a PC, Raspberry Pi, or an Android phone with the Termux app, these four steps are all it takes. The code is open source on <a href="https://github.com/FrosTether/frozen-ai">GitHub</a>.</p>
   <ol class="steps">
     <li><div><h3>Download</h3><div class="code"><code>git clone https://github.com/FrosTether/frozen-ai && cd frozen-ai</code><button type="button">Copy</button></div></div></li>
-    <li><div><h3>Install</h3><p>From the Frozen AI folder, this picks the right model for your device, downloads it and starts it.</p><div class="code"><code>bash scripts/install.sh</code><button type="button">Copy</button></div></div></li>
-    <li><div><h3>Make your vault</h3><p>Choose a passphrase you will remember. Add <code>--light</code> on an old phone so it unlocks faster.</p><div class="code"><code>frozen init</code><button type="button">Copy</button></div></div></li>
+    <li><div><h3>Install</h3><p>From the Frozen AI folder, this picks the right model for your device, downloads it and starts it. It keeps everything in a <code>.venv</code> folder there, so it won't touch your system Python. If it asks for <code>python3-venv</code>, install that and run it again.</p><div class="code"><code>bash scripts/install.sh</code><button type="button">Copy</button></div></div></li>
+    <li><div><h3>Make your vault</h3><p>Choose a passphrase you will remember. Add <code>--light</code> on an old phone so it unlocks faster.</p><div class="code"><code>source .venv/bin/activate && frozen init</code><button type="button">Copy</button></div></div></li>
     <li><div><h3>Start chatting</h3><p>Type "remember: ..." any time to teach it something about you.</p><div class="code"><code>frozen chat</code><button type="button">Copy</button></div></div></li>
   </ol>
   <h3 style="margin-top:32px">Let your phone ask your PC</h3>

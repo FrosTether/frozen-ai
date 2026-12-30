@@ -5,3 +5,6 @@ frozen-waves/
 *.gguf
 *.jsonl
 *.vault
+.venv/
+worker_key.pem
+.worker-key-*

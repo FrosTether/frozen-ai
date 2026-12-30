@@ -4,18 +4,17 @@
 #                             TIER=nano bash scripts/install.sh  (force a tier)
 #                             TIER=relay bash scripts/install.sh (no model: IoT / very old phone)
 #                             NO_START=1 bash scripts/install.sh (set up, but don't start the model)
+#                             THINK=1 bash scripts/install.sh    (keep the model's thinking mode on)
 #
-# Everything goes under ~/.frozen-ai (or $FROZEN_HOME): a private Python venv,
-# the model, and llama.cpp if it has to be built. Nothing is installed system-wide.
+# Python parts go into .venv in this folder; the model and (if it has to be
+# built) llama.cpp go under ~/.frozen-ai (or $FROZEN_HOME). Nothing system-wide.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
 FROZEN_HOME="${FROZEN_HOME:-$HOME/.frozen-ai}"
-VENV="$FROZEN_HOME/venv"
 MODELS="$FROZEN_HOME/models"
-BIN="$HOME/.local/bin"
 PORT="${PORT:-8080}"
-mkdir -p "$FROZEN_HOME" "$MODELS" "$BIN"
+mkdir -p "$MODELS"
 
 TERMUX=0; [[ "${PREFIX:-}" == *com.termux* ]] && TERMUX=1
 die() { echo; echo "!! $*" >&2; exit 1; }
@@ -27,31 +26,40 @@ need_pkgs() {  # print the right install command for this system, then stop
   else die "Missing tools: $2"; fi
 }
 
-echo "== 1/4 Python parts (private venv in $VENV)"
+echo "== 1/4 Python parts (into .venv in this folder, never system-wide)"
 if [ "$TERMUX" = 1 ]; then
   pkg install -y python python-cryptography curl >/dev/null
 fi
 command -v python3 >/dev/null || need_pkgs python python3 python3 python
-# Newer Ubuntu/Debian refuse "pip install" outside a venv (PEP 668), so always use one.
+
+VENV=".venv"
+PYVER="$(python3 -c 'import sys; print(f"{sys.version_info[0]}.{sys.version_info[1]}")')"
 if [ ! -x "$VENV/bin/python" ]; then
-  # --system-site-packages lets Termux reuse its prebuilt cryptography package.
-  python3 -m venv --system-site-packages "$VENV" 2>/dev/null || {
+  # Debian and Ubuntu split venv/ensurepip into a separate package.
+  if ! python3 -c 'import ensurepip, venv' >/dev/null 2>&1; then
+    need_pkgs python "python3-venv   (or python${PYVER}-venv)" python3 python
+  fi
+  VENV_ARGS=()
+  # On Termux, reuse the prebuilt cryptography from pkg instead of compiling it.
+  [ "$TERMUX" = 1 ] && VENV_ARGS+=(--system-site-packages)
+  if ! python3 -m venv ${VENV_ARGS[@]+"${VENV_ARGS[@]}"} "$VENV"; then
     rm -rf "$VENV"
-    need_pkgs python python3-venv python3 python
-  }
+    die "Making the virtual environment failed. Install python${PYVER}-venv (Debian/Ubuntu), then run this again."
+  fi
 fi
 PY="$VENV/bin/python"
 "$PY" -m pip install --quiet --upgrade pip >/dev/null 2>&1 || true
 "$PY" -m pip install --quiet -e . || die "pip could not install Frozen AI (see the error above)."
-ln -sf "$VENV/bin/frozen" "$BIN/frozen"
-echo "   'frozen' command linked at $BIN/frozen"
 
 TIER="${TIER:-$("$PY" -c 'from frozen_ai.tiers import recommend; print(recommend())')}"
 echo "== Tier: $TIER"
+# Not "frozen tiers | head -1": head closes the pipe early, Python raises
+# BrokenPipeError, and pipefail stopped the whole install here.
 "$PY" -c 'from frozen_ai.tiers import describe; print(describe().splitlines()[0])'
 
 if [ "$TIER" = relay ]; then
   echo "Relay device: no model here. Point it at your own bigger node, for example:"
+  echo "  source .venv/bin/activate"
   echo "  frozen chat --local none --upstream http://YOUR-PC-IP:$PORT/v1"
   exit 0
 fi
@@ -70,6 +78,8 @@ if [ -z "$LLAMA" ] && command -v brew >/dev/null; then
   brew install llama.cpp && LLAMA="$(command -v llama-server || true)"
 fi
 if [ -z "$LLAMA" ]; then
+  # Built from source rather than llama-cpp-python, which lags new model
+  # architectures such as Qwen3.5.
   echo "   llama-server not found: building it from source (about 3-10 minutes, once)"
   for t in git cmake; do command -v "$t" >/dev/null || need_pkgs "git cmake clang" "git cmake build-essential" "git cmake gcc-c++" "git cmake base-devel"; done
   command -v c++ >/dev/null || command -v g++ >/dev/null || command -v clang++ >/dev/null \
@@ -102,8 +112,14 @@ if [[ "$FILE" == *00001-of-00002* ]]; then
 fi
 "$PY" -m frozen_ai.cli verify "$DEST"
 
+# Qwen3.5 "thinks" before answering by default; on a CPU that can use the whole
+# reply budget and leave the answer empty, so it starts with thinking off.
+THINK_ARGS=(--chat-template-kwargs '{"enable_thinking":false}'); [ -n "${THINK:-}" ] && THINK_ARGS=()
+
 if [ -n "${NO_START:-}" ]; then
-  echo "Set up. Start the model with:  $LLAMA -m $DEST --port $PORT --host 127.0.0.1 --chat-template-kwargs '{\"enable_thinking\":false}'"
+  echo "Set up. Start the model with:"
+  if [ -n "${THINK:-}" ]; then echo "  $LLAMA -m $DEST --port $PORT --host 127.0.0.1"
+  else echo "  $LLAMA -m $DEST --port $PORT --host 127.0.0.1 --chat-template-kwargs '{\"enable_thinking\":false}'"; fi
   exit 0
 fi
 
@@ -113,9 +129,6 @@ if curl -s --max-time 2 "http://127.0.0.1:$PORT/health" >/dev/null 2>&1; then
 else
   THREADS="$(nproc 2>/dev/null || echo 4)"
   CTX=4096; [ "$TIER" = nano ] && CTX=2048
-  # Qwen3.5 "thinks" before answering by default; on CPU that can use the whole reply budget and
-  # leave the answer empty. Off by default; THINK=1 bash scripts/install.sh keeps thinking on.
-  THINK_ARGS=(--chat-template-kwargs '{"enable_thinking":false}'); [ -n "${THINK:-}" ] && THINK_ARGS=()
   nohup "$LLAMA" -m "$DEST" --port "$PORT" --host 127.0.0.1 -c "$CTX" -t "$THREADS" ${THINK_ARGS[@]+"${THINK_ARGS[@]}"} >"$MODELS/server.log" 2>&1 &
   PID=$!
   printf "   loading"
@@ -129,8 +142,6 @@ else
 fi
 
 echo
-echo "Done. Now run:   frozen init    then   frozen chat"
-case ":$PATH:" in *":$BIN:"*) ;; *)
-  echo "('frozen' not found? Add this line to ~/.bashrc and open a new terminal:  export PATH=\"\$HOME/.local/bin:\$PATH\")";;
-esac
+echo "Done. Now run:"
+echo "  source .venv/bin/activate && frozen init && frozen chat"
 echo "To let a small device hand hard questions to this one, start it with --host 0.0.0.0 on a trusted network."

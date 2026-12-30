@@ -3,7 +3,7 @@
 Everything a user teaches Frozen AI lives here, on their own device, encrypted
 with a key derived from their passphrase (scrypt -> AES-256-GCM). The base
 model never changes; this vault is the "learning". Nothing is pooled with
-other users unless the owner exports it on purpose.
+other users unless the owner exports it, or gives an example, on purpose.
 """
 from __future__ import annotations
 
