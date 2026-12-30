@@ -7,10 +7,15 @@
     dido undo [RUN]           put the last run back (or a named one)
     dido log                  what ran, and what was undone
     dido where                your workspace folder
+    dido window HOURS         how long runs can be undone (default 24); then their keys are thrown away
     dido do ACTION key=value  ask for an action yourself, then approve it
 
 Approving always means typing your passphrase at the prompt. $FROZEN_PASS is
 never used for it, so a script or a model can't approve on its own.
+
+Forward secrecy: each run's undo data is sealed with its own throwaway key.
+When you undo a run, or its undo window ends, the key is destroyed, so nobody
+can read what that run changed, even with your passphrase.
 """
 from __future__ import annotations
 
@@ -54,7 +59,7 @@ def ask_and_run(d: Dino, plan: dict, only: list[int] | None = None, prompt=getpa
         return None
     run = d.run(plan["id"], pw, only=only)
     print(f"[dido] Done ({run['id']}): " + "; ".join(run["done"]))
-    print(f"[dido] To put it back: dido undo {run['id']}")
+    print(f"[dido] To put it back: dido undo {run['id']} (for {d.window() / 3600:g} hours)")
     return run
 
 
@@ -88,6 +93,7 @@ def main(argv=None, prompt=getpass.getpass) -> None:
     s = sub.add_parser("undo", help="put a run back"); s.add_argument("run", nargs="?")
     sub.add_parser("log", help="what ran")
     sub.add_parser("where", help="your workspace folder")
+    s = sub.add_parser("window", help="how long runs can be undone, in hours (default 24)"); s.add_argument("hours", type=float, nargs="?")
     s = sub.add_parser("do", help="ask for an action yourself: dido do file.write path=a.txt text=hi")
     s.add_argument("action", choices=sorted(ACTIONS)); s.add_argument("args", nargs="*"); s.add_argument("--why", default="")
     a = p.parse_args(argv)
@@ -103,7 +109,7 @@ def main(argv=None, prompt=getpass.getpass) -> None:
             print_plan(d.get(a.id))
             run = d.run(a.id, pw, only=_only(a.only))
             print(f"[dido] Done ({run['id']}): " + "; ".join(run["done"]))
-            print(f"[dido] To put it back: dido undo {run['id']}")
+            print(f"[dido] To put it back: dido undo {run['id']} (for {d.window() / 3600:g} hours)")
             return
         d = Dino(_open(a))
         if cmd == "list":
@@ -127,7 +133,15 @@ def main(argv=None, prompt=getpass.getpass) -> None:
         elif cmd == "log":
             for r in d.log():
                 when = time.strftime("%Y-%m-%d %H:%M", time.localtime(r["ts"]))
-                print(f"{r['id']}  {when}  {'undone' if r['undone'] else 'ran   '}  {'; '.join(r['done'])}")
+                st = {"undone": "undone ", "expired": "sealed "}.get(r["state"], f"undo {r['undo_left_s'] // 3600:>2}h")
+                print(f"{r['id']}  {when}  {st}  {'; '.join(r['done'])}")
+            print("[dido] 'sealed' means the undo window passed and that run's key is gone.")
+        elif cmd == "window":
+            if a.hours is None:
+                print(f"[dido] Runs can be undone for {d.window() / 3600:g} hours. Then their keys are thrown away.")
+            else:
+                d.set_window(a.hours)
+                print(f"[dido] Runs can now be undone for {a.hours:g} hours.")
         elif cmd == "do":
             plan = d.request([{"action": a.action, "args": _kv(a.args), "why": a.why}], source="you")
             ask_and_run(d, plan, prompt=prompt)

@@ -9,9 +9,18 @@ rule as SuFiDo's Undo in CookAIe).
 
 There is no shell and no delete here on purpose: dido only runs actions it
 can undo, and file actions stay inside one workspace folder per user.
+
+Forward secrecy: each run's undo data (old file text, removed notes) is sealed
+with its own random key that has nothing to do with your passphrase. The key
+is thrown away when you undo the run or when its undo window ends (24 hours by
+default). After that the sealed record can't be opened by anyone, so someone
+who learns your passphrase later still can't read what past runs changed.
+Requests that wait too long (1 hour) expire too, so an old request can't be
+approved later by mistake.
 """
 from __future__ import annotations
 
+import base64
 import hashlib
 import hmac
 import json
@@ -24,12 +33,17 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable
 
+from cryptography.exceptions import InvalidTag
+from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+
 from .vault import Vault, VaultError, _derive, frozen_home
 
 MAX_STEPS = 20          # steps in one request
 MAX_TEXT = 256 * 1024   # bytes one file action may write, and the most it keeps for undo
 MAX_PENDING = 20        # requests waiting for dido
-MAX_LOG = 50            # runs kept for undo; older runs can't be undone
+MAX_LOG = 50            # runs listed in `dido log`
+UNDO_WINDOW = 24 * 3600  # seconds a run can be undone; then its key is thrown away
+REQUEST_TTL = 3600       # seconds a request waits for dido before it expires
 
 
 class ActError(VaultError):
@@ -317,9 +331,45 @@ def _now() -> float:
     return time.time()
 
 
+def records_dir(user: str) -> Path:
+    """Sealed undo records live here, apart from their keys, which live in the vault."""
+    digest = hashlib.sha256(user.encode("utf-8")).hexdigest()[:16]
+    return frozen_home() / "dido" / digest
+
+
+def steps_hash(steps: list[dict]) -> str:
+    """A fingerprint of exactly what a request will do, so what you approve is what runs."""
+    body = json.dumps([[s["action"], s["args"]] for s in steps], sort_keys=True, ensure_ascii=False)
+    return hashlib.sha256(body.encode("utf-8")).hexdigest()[:16]
+
+
+def _b64(b: bytes) -> str:
+    return base64.b64encode(b).decode("ascii")
+
+
+def _unb64(t: str) -> bytes:
+    return base64.b64decode(t)
+
+
+def _shred(path: Path) -> None:
+    """Overwrite then delete. On SSDs and copy-on-write disks this is best effort; the key erasure is what counts."""
+    try:
+        n = path.stat().st_size
+        with path.open("r+b") as f:
+            f.write(secrets.token_bytes(n))
+            f.flush()
+            os.fsync(f.fileno())
+        path.unlink()
+    except OSError:
+        pass
+
+
 class Dino:
-    def __init__(self, vault: Vault, root: Path | None = None):
+    def __init__(self, vault: Vault, root: Path | None = None, now: Callable[[], float] = _now):
         self.ctx = Ctx(vault, (root or workspace_root(vault.user)))
+        self.now = now
+        self.records = records_dir(vault.user)
+        self.expire()
 
     @property
     def vault(self) -> Vault:
@@ -327,7 +377,63 @@ class Dino:
 
     @property
     def state(self) -> dict:
-        return self.vault.data.setdefault("dino", {"pending": [], "log": []})
+        st = self.vault.data.setdefault("dino", {"pending": [], "log": []})
+        st.setdefault("keys", {})
+        for r in st["log"]:  # runs from before forward secrecy: drop their plain undo data
+            if "ops" in r:
+                r.pop("ops")
+                r["state"] = "undone" if r.pop("undone", False) else "expired"
+        return st
+
+    # -- forward secrecy: one throwaway key per run
+    def _seal(self, run_id: str, ops: list[dict]) -> None:
+        key, nonce = AESGCM.generate_key(256), secrets.token_bytes(12)
+        ct = AESGCM(key).encrypt(nonce, json.dumps(ops, ensure_ascii=False).encode("utf-8"), run_id.encode())
+        self.records.mkdir(parents=True, exist_ok=True)
+        _write_atomic(self.records / f"{run_id}.sealed", nonce + ct)
+        self.state["keys"][run_id] = _b64(key)
+
+    def _open(self, run_id: str) -> list[dict] | None:
+        key = self.state["keys"].get(run_id)
+        try:
+            blob = (self.records / f"{run_id}.sealed").read_bytes()
+            return json.loads(AESGCM(_unb64(key)).decrypt(blob[:12], blob[12:], run_id.encode())) if key else None
+        except (OSError, InvalidTag, ValueError):
+            return None
+
+    def _erase(self, run_id: str) -> None:
+        self.state["keys"].pop(run_id, None)
+        _shred(self.records / f"{run_id}.sealed")
+
+    def window(self) -> float:
+        return float(self.state.get("window") or UNDO_WINDOW)
+
+    def set_window(self, hours: float) -> float:
+        if not (0 < hours <= 24 * 30):
+            raise ActError("the undo window is between a few minutes and 30 days")
+        self.state["window"] = hours * 3600
+        self.expire()
+        self.vault.save()
+        return hours
+
+    def expire(self) -> int:
+        """Throw away keys whose undo window has passed, and requests that waited too long."""
+        st, now, n = self.state, self.now(), 0
+        for r in st["log"]:
+            if r.get("state", "kept") == "kept" and now - r["ts"] > self.window():
+                self._erase(r["id"])
+                r["state"] = "expired"
+                n += 1
+        live = {r["id"] for r in st["log"] if r.get("state", "kept") == "kept"}
+        for rid in [k for k in st["keys"] if k not in live]:
+            self._erase(rid)
+            n += 1
+        before = len(st["pending"])
+        st["pending"] = [p for p in st["pending"] if now - p["ts"] <= REQUEST_TTL]
+        n += before - len(st["pending"])
+        if n:
+            self.vault.save()
+        return n
 
     # -- requests
     def _step(self, s: dict) -> dict:
@@ -350,8 +456,9 @@ class Dino:
             raise ActError("nothing to do")
         if len(steps) > MAX_STEPS:
             raise ActError(f"too many steps (most is {MAX_STEPS})")
-        plan = {"id": secrets.token_hex(3), "goal": " ".join(goal.split())[:200], "from": source, "ts": _now(),
+        plan = {"id": secrets.token_hex(3), "goal": " ".join(goal.split())[:200], "from": source, "ts": self.now(),
                 "steps": [self._step(s) for s in steps]}
+        plan["hash"] = steps_hash(plan["steps"])
         pend = self.state["pending"]
         pend.append(plan)
         del pend[:-MAX_PENDING]
@@ -365,7 +472,7 @@ class Dino:
         for p in self.state["pending"]:
             if p["id"] == rid:
                 return p
-        raise ActError(f"no waiting request {rid!r} (see `dido list`)")
+        raise ActError(f"no waiting request {rid!r}: it was run, refused, or waited over an hour (see `dido list`)")
 
     def deny(self, rid: str) -> dict:
         p = self.get(rid)
@@ -378,11 +485,14 @@ class Dino:
         v = self.vault
         return hmac.compare_digest(_derive(passphrase or "", v._salt, v._n), v._key)
 
-    def run(self, rid: str, passphrase: str, only: list[int] | None = None) -> dict:
-        """Run a waiting request. Like sudo, it needs the owner's passphrase every time."""
+    def run(self, rid: str, passphrase: str, only: list[int] | None = None, seen: str | None = None) -> dict:
+        """Run a waiting request. Like sudo, it needs the owner's passphrase every time.
+        `seen` is the fingerprint an app showed on its card: if the steps differ, nothing runs."""
         plan = self.get(rid)
         if not self.check_pass(passphrase):
             raise ActError("dido: wrong passphrase, nothing ran")
+        if steps_hash(plan["steps"]) != plan.get("hash", steps_hash(plan["steps"])) or (seen and seen != plan.get("hash")):
+            raise ActError("dido: this request isn't the one you looked at, so nothing ran")
         picks = list(range(1, len(plan["steps"]) + 1)) if not only else sorted(set(only))
         if any(i < 1 or i > len(plan["steps"]) for i in picks):
             raise ActError(f"steps are numbered 1 to {len(plan['steps'])}")
@@ -398,13 +508,15 @@ class Dino:
         except Exception:
             self._reverse(ops)  # half a plan is worse than none: put back what ran
             raise
-        run = {"id": "r" + secrets.token_hex(3), "request": rid, "goal": plan["goal"], "ts": _now(),
-               "done": done, "ops": ops, "undone": False}
+        run = {"id": "r" + secrets.token_hex(3), "request": rid, "goal": plan["goal"], "ts": self.now(),
+               "done": done, "state": "kept"}
+        self._seal(run["id"], ops)  # the undo data goes under this run's own key, not into the log
         self.state["pending"] = [x for x in self.state["pending"] if x["id"] != rid]
         log = self.state["log"]
         log.append(run)
         del log[:-MAX_LOG]
         self.vault.save()
+        self.expire()  # a run pushed off the log loses its key now
         return run
 
     # -- undo
@@ -419,23 +531,38 @@ class Dino:
         return back, kept
 
     def undo(self, run_id: str | None = None) -> dict:
-        runs = [r for r in self.state["log"] if not r["undone"]]
+        self.expire()
+        log = self.state["log"]
+        runs = [r for r in log if r.get("state", "kept") == "kept"]
         if run_id:
+            named = [r for r in log if r["id"] == run_id]
+            if named and named[0].get("state") == "expired":
+                raise ActError(f"{run_id}'s undo window has passed, and its key is gone, so it can't be undone")
             runs = [r for r in runs if r["id"] == run_id]
         if not runs:
             raise ActError("nothing to undo" if not run_id else f"no run {run_id!r} to undo (see `dido log`)")
         run = runs[-1]
-        back, kept = self._reverse(run["ops"])
-        run["undone"] = True
+        ops = self._open(run["id"])
+        if ops is None:
+            raise ActError(f"{run['id']}'s undo record can't be opened (its key is gone), so it can't be undone")
+        back, kept = self._reverse(ops)
+        run["state"] = "undone"
+        self._erase(run["id"])  # done with it: throw the key away
         self.vault.save()
         return {"id": run["id"], "goal": run["goal"], "back": back, "kept": kept}
 
     def log(self) -> list[dict]:
-        return [{k: r[k] for k in ("id", "request", "goal", "ts", "done", "undone")} for r in self.state["log"]]
+        out = []
+        for r in self.state["log"]:
+            st = r.get("state", "kept")
+            left = max(0, self.window() - (self.now() - r["ts"])) if st == "kept" else 0
+            out.append({"id": r["id"], "request": r["request"], "goal": r["goal"], "ts": r["ts"], "done": r["done"],
+                        "state": st, "undone": st == "undone", "undo_left_s": int(left)})
+        return out
 
 
 def summary(plan: dict) -> dict:
     """What an app shows on its approval card (no file contents)."""
-    return {"id": plan["id"], "goal": plan["goal"], "from": plan["from"],
+    return {"id": plan["id"], "goal": plan["goal"], "from": plan["from"], "hash": plan.get("hash"),
             "steps": [{"n": i + 1, "action": s["action"], "preview": s["preview"], "why": s["why"]}
                       for i, s in enumerate(plan["steps"])]}

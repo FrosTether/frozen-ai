@@ -331,10 +331,11 @@ class App:
     def dido_pending(self) -> dict:
         return {"pending": [summary(p) for p in self._dino().pending()]}
 
-    def dido_run(self, rid: str, passphrase: str, only=None) -> dict:
+    def dido_run(self, rid: str, passphrase: str, only=None, seen: str | None = None) -> dict:
         only = [int(x) for x in only] if isinstance(only, list) and only else None
-        run = self._dino().run(rid, passphrase, only=only)
-        return {"run": run["id"], "done": run["done"]}
+        d = self._dino()
+        run = d.run(rid, passphrase, only=only, seen=seen if isinstance(seen, str) else None)
+        return {"run": run["id"], "done": run["done"], "undo_hours": round(d.window() / 3600, 2)}
 
     def dido_deny(self, rid: str) -> dict:
         self._dino().deny(rid)
@@ -432,7 +433,7 @@ CALLS = {
     "new_lan_code": lambda app, a: app.new_lan_code(),
     "set_act": lambda app, a: app.set_act(bool(a.get("on"))),
     "dido_pending": lambda app, a: app.dido_pending(),
-    "dido_run": lambda app, a: app.dido_run(a.get("id", ""), a.get("pass", ""), a.get("only")),
+    "dido_run": lambda app, a: app.dido_run(a.get("id", ""), a.get("pass", ""), a.get("only"), a.get("hash")),
     "dido_deny": lambda app, a: app.dido_deny(a.get("id", "")),
     "dido_undo": lambda app, a: app.dido_undo(a.get("run")),
     "dido_log": lambda app, a: app.dido_log(),

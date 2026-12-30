@@ -170,6 +170,73 @@ class DinoTests(Base):
         self.assertEqual(D.strip_requests(BLOCK), "Sure, I can make that list.")
 
 
+class ForwardSecrecyTests(Base):
+    """Each run's undo data has its own throwaway key; once it's gone, the passphrase can't bring it back."""
+
+    def secret_run(self, now):
+        (self.root).mkdir(parents=True, exist_ok=True)
+        (self.root / "plans.txt").write_text("OLD SECRET WORDS")
+        d = D.Dino(self.v, now=lambda: now)
+        plan = d.request([{"action": "file.write", "args": {"path": "plans.txt", "text": "new text"}}])
+        return d, d.run(plan["id"], PW)
+
+    def everything_on_disk(self):
+        out = V.vault_path("jacob").read_bytes()
+        rec = D.records_dir("jacob")
+        for f in (rec.glob("*") if rec.exists() else []):
+            out += f.read_bytes()
+        return out
+
+    def test_undo_data_is_sealed_under_its_own_key(self):
+        d, run = self.secret_run(1000.0)
+        sealed = D.records_dir("jacob") / f"{run['id']}.sealed"
+        self.assertTrue(sealed.exists())
+        self.assertNotIn(b"OLD SECRET WORDS", sealed.read_bytes())
+        self.assertNotIn("OLD SECRET WORDS", json.dumps(self.v.data))  # the vault holds only the key
+        self.assertIn(run["id"], self.v.data["dino"]["keys"])
+
+    def test_undo_throws_the_key_away(self):
+        d, run = self.secret_run(1000.0)
+        d.undo(run["id"])
+        self.assertEqual((self.root / "plans.txt").read_text(), "OLD SECRET WORDS")
+        self.assertEqual(self.v.data["dino"]["keys"], {})
+        self.assertFalse((D.records_dir("jacob") / f"{run['id']}.sealed").exists())
+
+    def test_after_the_window_the_passphrase_cant_bring_it_back(self):
+        d, run = self.secret_run(1000.0)
+        (self.root / "plans.txt").write_text("moved on")
+        later = D.Dino(V.Vault.open("jacob", PW), now=lambda: 1000.0 + D.UNDO_WINDOW + 1)
+        with self.assertRaises(D.ActError):
+            later.undo(run["id"])
+        self.assertEqual(later.log()[0]["state"], "expired")
+        # someone with the passphrase, the vault and the records folder finds nothing of the old text
+        self.assertEqual(V.Vault.open("jacob", PW).data["dino"]["keys"], {})
+        self.assertNotIn(b"OLD SECRET WORDS", self.everything_on_disk())
+
+    def test_window_setting(self):
+        d = D.Dino(self.v, now=lambda: 0.0)
+        d.set_window(2)
+        self.assertEqual(d.window(), 7200)
+        with self.assertRaises(D.ActError):
+            d.set_window(0)
+
+    def test_old_requests_expire(self):
+        d = D.Dino(self.v, now=lambda: 0.0)
+        plan = d.request([{"action": "folder.make", "args": {"path": "x"}}])
+        later = D.Dino(self.v, now=lambda: D.REQUEST_TTL + 1)
+        self.assertEqual(later.pending(), [])
+        with self.assertRaises(D.ActError):
+            later.run(plan["id"], PW)
+
+    def test_what_you_saw_is_what_runs(self):
+        plan = self.d.request([{"action": "folder.make", "args": {"path": "x"}}])
+        with self.assertRaises(D.ActError):
+            self.d.run(plan["id"], PW, seen="0000000000000000")
+        self.assertFalse((self.root / "x").exists())
+        self.d.run(plan["id"], PW, seen=D.summary(plan)["hash"])
+        self.assertTrue((self.root / "x").is_dir())
+
+
 class EngineTests(Base):
     def setUp(self):
         super().setUp()
@@ -263,7 +330,8 @@ class ServerTests(Base):
         rid = out["frozen"]["dino"]["id"]
         self.assertEqual(self.post("/v1/dino/run", {"id": rid})[0], 401)  # headers alone don't approve
         self.assertEqual(self.post("/v1/dino/run", {"id": rid, "dido_passphrase": "nope"})[0], 400)
-        code, r = self.post("/v1/dino/run", {"id": rid, "dido_passphrase": PW, "only": [1]})
+        self.assertEqual(self.post("/v1/dino/run", {"id": rid, "dido_passphrase": PW, "hash": "wrong"})[0], 400)
+        code, r = self.post("/v1/dino/run", {"id": rid, "dido_passphrase": PW, "only": [1], "hash": out["frozen"]["dino"]["hash"]})
         self.assertEqual(code, 200, r)
         self.assertTrue((self.root / "lists/shop.txt").exists())
         self.assertEqual(self.post("/v1/dino/undo", {})[1]["back"], 1)
@@ -290,7 +358,8 @@ class AppTests(Base):
             self.assertEqual([s["n"] for s in fin["dino"]["steps"]], [1, 2])
             with self.assertRaises(D.ActError):
                 app.dido_run(rid, "wrong")
-            r = app.dido_run(rid, PW, [2])
+            r = app.dido_run(rid, PW, [2], fin["dino"]["hash"])
+            self.assertEqual(r["undo_hours"], 24)
             self.assertIn("Remember: Jacob shops on Fridays", r["done"])
             self.assertEqual(app.dido_undo(r["run"])["back"], 1)
             app.stop()

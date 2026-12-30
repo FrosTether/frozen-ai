@@ -221,8 +221,9 @@ def make_handler(
                             return self._send(401, {"error": "dido: type your passphrase to approve"})
                         only = req.get("only")
                         only = [int(x) for x in only] if isinstance(only, list) else None
-                        run = d.run(str(req.get("id") or ""), typed, only=only)
-                        return self._send(200, {"run": run["id"], "done": run["done"]})
+                        seen = req.get("hash") if isinstance(req.get("hash"), str) else None
+                        run = d.run(str(req.get("id") or ""), typed, only=only, seen=seen)
+                        return self._send(200, {"run": run["id"], "done": run["done"], "undo_hours": round(d.window() / 3600, 2)})
                 except ActError as e:
                     return self._send(400, {"error": str(e)})
             return self._send(404, {"error": "not found"})
