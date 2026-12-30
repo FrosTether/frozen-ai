@@ -24,6 +24,7 @@ import hashlib
 import math
 import struct
 import wave as _wavemod
+import zlib
 from dataclasses import dataclass
 from typing import Iterable
 
@@ -128,6 +129,56 @@ def encode_bytes(data: bytes, cfg: WaveConfig = DEFAULT) -> list[float]:
         pcm += sym(byte >> 4) + sym(byte & 0x0F)
     pcm += sym(16) + sym(18) + sym(18) + [0.0] * cfg.n
     return pcm
+
+
+# ---------------------------------------------------------------- compact
+# "compact" mode: the fewest tones for a text answer. The text is deflated
+# with a preset dictionary of common words (both sides ship the same one, so
+# short answers shrink too), and token separators are dropped. Every byte is
+# still 2 tones, so fewer bytes means fewer tones and a shorter sound.
+COMPACT_MAGIC = b"FZC"
+_COMPACT_RAW, _COMPACT_DEFLATE = 0, 1
+# Version 1 of the shared dictionary. Never edit it: old WAVs need it to decode.
+# Add a new version (and a new mode byte) instead.
+_ZDICT_V1 = (
+    " the of and to a in is it you that he was for on are with as I his they be at one have this from or had by"
+    " not but what all were we when your can said there use an each which she do how their if will up other about"
+    " out many then them these so some her would make like him into time has look two more write go see number no"
+    " way could people my than first water been call who oil its now find long down day did get come made may part"
+    " because answer question model Frozen AI Gemini Claude Grok GTA crew Frost user private vault device token"
+    " should would could think know need want also just only very really here there where why how what when\n. , ? !"
+).encode("utf-8")
+
+
+def pack_compact(text: str) -> bytes:
+    raw = text.encode("utf-8")
+    c = zlib.compressobj(9, zlib.DEFLATED, -15, zdict=_ZDICT_V1)
+    packed = c.compress(raw) + c.flush()
+    if len(packed) < len(raw):
+        return COMPACT_MAGIC + bytes([_COMPACT_DEFLATE]) + packed
+    return COMPACT_MAGIC + bytes([_COMPACT_RAW]) + raw
+
+
+def is_compact(blob: bytes) -> bool:
+    return blob[:3] == COMPACT_MAGIC and len(blob) >= 4 and blob[3] in (_COMPACT_RAW, _COMPACT_DEFLATE)
+
+
+def unpack_compact(blob: bytes) -> str:
+    if not is_compact(blob):
+        raise ValueError("not a compact Frozen AI wave")
+    body = blob[4:]
+    if blob[3] == _COMPACT_DEFLATE:
+        d = zlib.decompressobj(-15, zdict=_ZDICT_V1)
+        try:
+            body = d.decompress(body) + d.flush()
+        except zlib.error as e:
+            raise ValueError(f"compact wave is damaged: {e}") from e
+    return body.decode("utf-8", errors="replace")
+
+
+def encode_compact(text: str, cfg: "WaveConfig" = None) -> list[float]:
+    """Fewest tones for a text: deflate + preset dictionary, no token separators."""
+    return encode_bytes(pack_compact(text), cfg or DEFAULT)
 
 
 _PENTA = [0, 2, 4, 7, 9]  # major pentatonic

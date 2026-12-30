@@ -49,7 +49,14 @@ if [ ! -x "$VENV/bin/python" ]; then
 fi
 PY="$VENV/bin/python"
 "$PY" -m pip install --quiet --upgrade pip >/dev/null 2>&1 || true
-"$PY" -m pip install --quiet -e . || die "pip could not install Frozen AI (see the error above)."
+if [ "$TERMUX" = 0 ] && [ -z "${NO_COUNCIL:-}" ]; then
+  # The council's Claude seat uses the Anthropic SDK; everything else is stdlib.
+  "$PY" -m pip install --quiet -e '.[council]' 2>/dev/null \
+    || { echo "   (Anthropic SDK didn't install; the council's Claude seat stays off)"; "$PY" -m pip install --quiet -e . \
+         || die "pip could not install Frozen AI (see the error above)."; }
+else
+  "$PY" -m pip install --quiet -e . || die "pip could not install Frozen AI (see the error above)."
+fi
 
 TIER="${TIER:-$("$PY" -c 'from frozen_ai.tiers import recommend; print(recommend())')}"
 echo "== Tier: $TIER"

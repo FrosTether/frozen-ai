@@ -103,7 +103,8 @@ def cmd_chat(a):
                 key, kid = v.channel(a.channel)
                 pcm = W.encode_bytes(S.seal_with_channel(rep.tokens, key, kid))
             else:
-                pcm = W.encode_tokens(rep.tokens) if a.wave == "data" else W.music_tokens(rep.tokens)
+                pcm = (W.encode_compact(rep.text) if a.wave == "compact" else
+                       W.encode_tokens(rep.tokens) if a.wave == "data" else W.music_tokens(rep.tokens))
             out = Path(a.wave_dir) / f"reply-{n:03d}.wav"
             out.parent.mkdir(parents=True, exist_ok=True)
             W.write_wav(out, pcm)
@@ -166,6 +167,8 @@ def seal_pcm(tokens, a, cfg):
         return W.encode_bytes(S.seal_with_channel(tokens, key, kid), cfg)
     if getattr(a, "seal_pass", False):
         return W.encode_bytes(S.seal_with_passphrase(tokens, _wave_pass(confirm=True)), cfg)
+    if a.mode == "compact":
+        return W.encode_compact("".join(tokens), cfg)
     return W.encode_tokens(tokens, cfg) if a.mode == "data" else W.music_tokens(tokens)
 
 
@@ -194,7 +197,9 @@ def cmd_wave(a):
         Path(a.raw_out).write_bytes(blob)
         print(f"saved {len(blob)} bytes to {a.raw_out}")
         return
-    if S.is_sealed(blob):
+    if W.is_compact(blob):
+        toks = [W.unpack_compact(blob)]
+    elif S.is_sealed(blob):
         if blob[3] == S.MODE_PASS:
             toks = S.open_sealed(blob, passphrase=_wave_pass())
         else:
@@ -204,6 +209,41 @@ def cmd_wave(a):
     print("".join(toks))
     if a.show_tokens:
         print(toks)
+
+
+def cmd_council(a):
+    from . import council as C
+    if a.action == "init":
+        try:
+            p = C.write_default(force=a.force)
+        except FileExistsError as e:
+            sys.exit(f"error: {e}")
+        print(f"Wrote {p}. Edit seats, models and roles there; keys stay in environment variables.")
+        return
+    seats = C.load_seats()
+    if a.action == "check":
+        for seat, status in C.check(seats):
+            print(f"{seat:8} {status}")
+        return
+    question = " ".join(a.question) if a.question else sys.stdin.read().strip()
+    if not question:
+        sys.exit("error: ask a question, e.g.  frozen council ask \"should I ...?\"")
+    only = [x.strip() for x in a.seats.split(",")] if a.seats else None
+    print("Asking the council (only your question is sent; your vault stays here)...", file=sys.stderr)
+    ops = C.convene(question, seats, only=only, timeout=a.timeout)
+    summary = ""
+    if not a.no_clerk and a.local and a.local != "none":
+        try:
+            summary = C.clerk_summary(question, ops, Backend(a.local))
+        except BackendError as e:
+            summary = f"(your local model is offline, so no summary: {e})"
+    text = C.render(question, ops, summary)
+    print(text)
+    if a.wave:
+        # Fewest tones: the clerk's summary when there is one, else everything.
+        pcm = W.encode_compact(summary if summary and not summary.startswith("(") else text)
+        W.write_wav(a.wave, pcm)
+        print(f"\nwave saved: {a.wave} ({len(pcm) / W.DEFAULT.rate:.1f} s, compact)")
 
 
 def cmd_key(a):
@@ -431,7 +471,7 @@ def main(argv=None):
         s.add_argument("--prefer", choices=["auto", "local", "upstream"], default="auto")
         if name == "chat":
             s.add_argument("--max-tokens", type=int, default=512)
-            s.add_argument("--wave", choices=["data", "music", "sealed"])
+            s.add_argument("--wave", choices=["data", "compact", "music", "sealed"])
             s.add_argument("--channel", help="paired channel for --wave sealed")
             s.add_argument("--wave-dir", default="frozen-waves")
         else:
@@ -442,12 +482,22 @@ def main(argv=None):
             s.add_argument("--model-name", help="backend model name; required with --worker")
         s.set_defaults(fn=fn)
 
+    s = sub.add_parser("council", help="FrozenGPT: ask Gemini, Claude, Grok and an open model; you decide")
+    s.add_argument("action", choices=["init", "check", "ask"])
+    s.add_argument("question", nargs="*")
+    s.add_argument("--seats", help="comma list, e.g. gemini,claude (default: every enabled seat)")
+    s.add_argument("--local", default=DEFAULT_LOCAL, help="your own model, for the clerk's summary ('none' to skip)")
+    s.add_argument("--no-clerk", action="store_true", help="show the answers only, no local summary")
+    s.add_argument("--wave", metavar="OUT.wav", help="also save the result as compact tones")
+    s.add_argument("--timeout", type=float, default=120.0)
+    s.add_argument("--force", action="store_true", help="with init: overwrite council.json")
+    s.set_defaults(fn=cmd_council)
     s = sub.add_parser("wave", help="turn text into tones or decode a WAV")
     s.add_argument("action", choices=["encode", "decode"])
     s.add_argument("file", nargs="?", help="WAV to decode")
     s.add_argument("--text", nargs="*")
     s.add_argument("--out", default="frozen.wav")
-    s.add_argument("--mode", choices=["data", "music"], default="data")
+    s.add_argument("--mode", choices=["data", "compact", "music"], default="data")
     s.add_argument("--fast", action="store_true")
     s.add_argument("--show-tokens", action="store_true")
     s.add_argument("--seal-channel", help="encrypt for a paired channel before turning into tones")

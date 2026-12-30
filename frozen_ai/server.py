@@ -119,7 +119,9 @@ def make_handler(
                     pcm, rate = W.read_wav(io.BytesIO(self._body()))
                     chunks = W.decode_chunks(pcm, W.config_for_rate(rate))
                     blob = b"".join(chunks)
-                    if S.is_sealed(blob):
+                    if W.is_compact(blob):
+                        toks = [W.unpack_compact(blob)]
+                    elif S.is_sealed(blob):
                         user, pw = self.headers.get("X-Frozen-User"), self.headers.get("X-Frozen-Passphrase")
                         if blob[3] == S.MODE_PASS:
                             toks = S.open_sealed(blob, passphrase=self.headers.get("X-Frozen-Tone-Passphrase"))
@@ -168,13 +170,14 @@ def make_handler(
                     )
                     out["frozen"]["receipt"] = rcpt.to_dict()
                 mode = req.get("frozen_wave")
-                if mode in ("data", "music", "sealed"):
+                if mode in ("data", "compact", "music", "sealed"):
                     if mode == "sealed":
                         from . import seal as S
                         key, kid = vault.channel(str(req.get("frozen_channel") or ""))
                         pcm = W.encode_bytes(S.seal_with_channel(rep.tokens, key, kid))
                     else:
-                        pcm = W.encode_tokens(rep.tokens) if mode == "data" else W.music_tokens(rep.tokens)
+                        pcm = (W.encode_compact(rep.text) if mode == "compact" else
+                               W.encode_tokens(rep.tokens) if mode == "data" else W.music_tokens(rep.tokens))
                     out["frozen"]["wave_wav_b64"] = base64.b64encode(W.wav_bytes(pcm)).decode("ascii")
                 return self._send(200, out)
             except WrongPassphrase:

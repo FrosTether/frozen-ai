@@ -65,8 +65,44 @@ Qwen3.5 can spend the whole reply on thinking and print nothing;
 `THINK=1 bash scripts/install.sh` keeps it on. `NO_START=1` sets up without
 starting the model.
 
-Next steps: [docs/frozengpt-plan.md](docs/frozengpt-plan.md) (FrozenGPT:
-asking the best big model, fewer sine tones, Twitch data, compute rewards).
+## FrozenGPT council: the big models advise, you decide
+
+`frozen council ask "your question"` asks several models at once, each with its
+own job, and your own local model lines their answers up. The decision stays
+yours:
+
+| Seat | Branch | Default model | Key |
+|---|---|---|---|
+| gemini | Authority & data: facts, numbers, sources | `gemini-4-neon` | `GEMINI_API_KEY` |
+| claude | Reason: weighs it through Ayn Rand's philosophy | `claude-opus-5-6` | `ant auth login` or `ANTHROPIC_API_KEY` |
+| grok | Challenger: the case against the obvious answer | `grok-4.7` | `XAI_API_KEY` |
+| open | Open source: your own Frozen AI (or any open model) | `local` | none |
+
+```bash
+frozen council init     # writes ~/.frozen-ai/council.json: seats, models, roles
+frozen council check    # which seats have keys, and whether each model name exists
+frozen council ask "Should I ...?" --wave answer.wav   # also saves compact tones
+```
+
+- Only your question goes to the cloud seats. Your vault notes never do.
+- A seat with no key is skipped; the others still answer.
+- Point any seat at another OpenAI-compatible server (OpenRouter, Ollama, vLLM)
+  to swap in other models, open-weights ones included.
+- `--seats gemini,claude` asks just those. `--no-clerk` skips the local summary.
+- Claude requests use the Anthropic SDK with `fallbacks: "default"`, so if a
+  safety check declines, the API retries on a suitable model in the same call.
+  `claude-opus-5-6` needs an org with 30-day data retention; set
+  `"model": "claude-opus-5-5"` in council.json under zero data retention.
+- Model names change often; `frozen council check` lists what each provider
+  actually offers when a name is wrong.
+
+`--wave compact` (also for `frozen chat` and `frozen wave encode --mode compact`)
+deflates the text with a shared word dictionary and drops token separators:
+about 49% fewer tones on a long answer and 20–40% fewer on short ones, and it
+still decodes to the exact text.
+
+More: [docs/frozengpt-plan.md](docs/frozengpt-plan.md) (routing, fewer sine
+tones, Twitch data, compute rewards).
 
 ## Commands
 

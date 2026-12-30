@@ -17,31 +17,24 @@ sets it up. It now uses a private Python venv, builds llama.cpp itself if
 it's missing, can resume a download, and waits until the model actually
 answers.
 
-## 2. A model directory instead of a hard-coded list
+## 2. The council: three branches and an open seat (done)
 
-Models change every few weeks, so FrozenGPT shouldn't hard-code names. It
-keeps a small file, `~/.frozen-ai/models.toml`, with one entry per model you
-can reach:
+The user owns the decision. `frozen council ask` puts a question to each seat
+at once, and the user's own local model lines the answers up ("Agree / Differ /
+Your call") without choosing for them:
 
-```toml
-[[model]]
-name = "claude"            # what you call it
-url = "https://api.anthropic.com/v1"   # or any OpenAI-compatible URL
-key_env = "ANTHROPIC_API_KEY"          # key comes from an env var, never the file
-good_at = ["code", "long writing", "careful reasoning"]
-cost = 3                   # 0 = free/local ... 5 = most expensive
-private = false            # true only for models on your own devices
-```
+- **gemini, Authority & data:** facts, numbers, sources, what is uncertain.
+- **claude, Reason:** weighs the question through Ayn Rand's philosophy
+  (reason, individual rights, self-ownership, rational self-interest).
+- **grok, Challenger:** the strongest case against the obvious answer.
+- **open, Open source:** an open-weights model, by default the user's own
+  Frozen AI. Point it at OpenRouter, Ollama or vLLM for a bigger open model.
 
-- Local Frozen AI is always entry 0: free and private.
-- OpenRouter (one key, hundreds of models) can fill the list automatically
-  from its `/models` endpoint, so new models show up without a code change.
-- Claude, GPT, Gemini, Grok, DeepSeek, Mistral and others go in the same way.
-  `frozen models refresh` checks which ones answer and what they cost today.
-
-Code: a `providers.py` next to `backend.py`. `Backend` already speaks the
-OpenAI chat format and already takes an API key. Anthropic's own API needs a
-small adapter for its Messages format.
+Seats, models and roles live in `~/.frozen-ai/council.json`; keys stay in
+environment variables (Claude can also sign in with `ant auth login`).
+`frozen council check` lists what each provider offers, because model names
+change every few weeks. Code: `frozen_ai/council.py`, tests in
+`tests/test_council.py`.
 
 ## 3. Picking the right model ("knowing how to ask")
 
@@ -57,9 +50,9 @@ For each question:
 4. **Rewrite the prompt for that model.** Each provider gets the format it
    does best with: a clear task, the needed context, the answer format, and
    "be concise" when the answer goes out as tones.
-5. **Council mode (optional).** Ask 2–3 models, and have the local model
-   merge them or point out where they disagree. It costs more and is slower,
-   so it's for questions where being wrong is expensive.
+5. **Council mode (done, step 2).** Ask every seat and have the local model
+   line them up. It costs more and is slower than one model, so automatic
+   routing (below) should send only questions where being wrong is expensive.
 6. **Fallback.** If a model times out or refuses, try the next one. If
    everything is offline, the local model answers alone (the router already
    does this).
@@ -87,11 +80,11 @@ Steps, in order of payoff:
 1. **Shorter answers.** Ask the chosen model for a tight answer when the
    output is tones. This is the cheapest win: half the words means half the
    tones.
-2. **Compress before encoding.** zlib alone cut tones by 41% above.
-   A shared preset dictionary of common words, which both devices ship, helps
-   short answers even more.
-3. **Drop the per-token separators** when the receiver doesn't need token
-   boundaries (8% fewer tones).
+2. **Compress before encoding (done: `--wave compact`).** Deflate with a
+   shared preset dictionary of common words, which both devices ship, and no
+   token separators: 1,339 tones instead of 2,617 on the answer above (49%
+   fewer), and 20–40% fewer on one-line answers.
+3. **Drop the per-token separators** (part of compact mode).
 4. **Sealed answers cost about 3 s more** (encryption overhead). They're
    still worth it on any channel someone else can hear.
 5. **Later: more tones per symbol** (32 or 64 frequencies = 5 or 6 bits per
@@ -137,6 +130,10 @@ used once. What does work:
   (shared serving and training), Prime Intellect and Nous Research's DisTrO
   (training spread over the internet), Bittensor (token rewards for model
   work), Folding@home (donated compute).
+- **What already exists:** `docs/token.md` (on main) pays test FZT only for
+  training examples a trainer read and accepted, and pays nothing for
+  streaming or leaving something running, because a video can be replayed or
+  faked. That's the right line to keep.
 - **Rewards:** this repo can't pay verifier nodes today. That's a consensus
   change in frost-qore (see [dual-use.md](dual-use.md)). Keep everything on
   the zero-value OM-REHEARSAL network until it's designed. Before FrostQoins
@@ -152,10 +149,10 @@ be opt-in, metered, and verifiable.
 | Step | What | Size |
 |---|---|---|
 | 1 | Installer fixes (venv, llama.cpp build, thinking off, health check) | done |
-| 2 | `models.toml` + `providers.py` + `frozen models` command | small |
-| 3 | Classifier routing, budget, fallback, privacy filter | medium |
-| 4a | Concise-for-tones prompts + zlib before tones | small |
-| 4b | Preset dictionary, separator-free mode | small |
+| 2 | Council: gemini / claude / grok / open seats, local clerk, `council.json` | done |
+| 4a | Compact tones: preset-dictionary deflate, no separators | done |
+| 3 | Automatic routing: local first, council only for hard questions, daily budget | medium |
+| 4b | Concise-for-tones prompts; 32/64-tone alphabets for good speakers | small |
 | 5 | Twitch VOD → Whisper transcript → LoRA pipeline (your voice only) | medium |
-| 3b | Council mode + per-user feedback learning | medium |
+| 3b | Per-user feedback on which seat was right, kept in the vault | medium |
 | 6 | Volunteer serving on the test network, rewards design with frost-qore | large, needs owner and legal sign-off |
