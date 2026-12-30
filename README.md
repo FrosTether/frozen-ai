@@ -37,6 +37,9 @@ own encrypted vault on their own device.
   give, and it's encrypted to one trainer. Accepted examples earn FZT, a test
   token with no value, notarized by a FrostQore icelinker. See
   [docs/token.md](docs/token.md).
+- **Node reward (test chain):** answer a round's public questions with your
+  own model and earn test FrostQoins from the AI-trainer share. Nothing from
+  your vault is sent. See [docs/reward.md](docs/reward.md).
 - **OpenAI-compatible server** (`frozen serve`) so Liberty or any chat front end
   can use Frozen AI as one of its models.
 
