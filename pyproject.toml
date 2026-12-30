@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "frozen-ai"
-version = "0.1.0"
+version = "0.2.0"
 description = "Frozen AI: an open source, private assistant that learns per user on their own devices (Finux)"
 readme = "README.md"
 license = "Apache-2.0"
@@ -21,3 +21,6 @@ frozen = "frozen_ai.cli:main"
 
 [tool.setuptools]
 packages = ["frozen_ai"]
+
+[tool.setuptools.package-data]
+frozen_ai = ["ui/*.html"]

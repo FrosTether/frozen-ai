@@ -417,6 +417,10 @@ def main(argv=None):
     p.add_argument("--user", help="vault owner (default: $FROZEN_USER or your login)")
     sub = p.add_subparsers(dest="cmd", required=True)
 
+    s = sub.add_parser("app", help="open Frozen AI in an app window (no terminal needed)")
+    s.add_argument("--port", type=int, default=8724); s.add_argument("--no-open", action="store_true")
+    s.set_defaults(fn=lambda a: __import__("frozen_ai.app", fromlist=["main"]).main(
+        ["--port", str(a.port)] + (["--no-open"] if a.no_open else [])))
     sub.add_parser("tiers", help="what this device can run").set_defaults(fn=cmd_tiers)
     s = sub.add_parser("init", help="create your encrypted vault"); s.add_argument("--light", action="store_true", help="faster unlock for old phones"); s.set_defaults(fn=cmd_init)
     s = sub.add_parser("teach", help="remember a fact"); s.add_argument("text", nargs="+"); s.set_defaults(fn=cmd_teach)

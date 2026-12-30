@@ -1,0 +1,158 @@
+# Builds the Frozen AI apps:
+#   - Windows: FrozenAI-Setup-<version>.exe (installer) and a portable .zip
+#   - Android: FrozenAI-<version>-debug.apk
+# Each build bundles llama.cpp's llama-server, built here from a pinned tag.
+# The files appear as downloads on the workflow run. Nothing is published
+# as a release by this workflow.
+name: Apps (Windows and Android)
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  LLAMA_TAG: v1.2.0
+  APP_VERSION: 0.2.0
+
+jobs:
+  tests:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -e .
+      - name: Python tests
+        run: bash packaging/ci-run.sh "Python tests" python -m unittest discover -s tests -v
+
+  windows:
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Cache llama-server
+        id: llama
+        uses: actions/cache@v4
+        with:
+          path: llama-win
+          key: llama-win-${{ env.LLAMA_TAG }}-v1
+
+      - name: Build llama-server (CPU, AVX2, static runtime)
+        if: steps.llama.outputs.cache-hit != 'true'
+        run: |
+          git clone --depth 1 --branch "$LLAMA_TAG" https://github.com/ggml-org/llama.cpp llama-src
+          bash packaging/ci-run.sh "llama.cpp configure (Windows)" cmake -S llama-src -B llama-src/build \
+            -DGGML_NATIVE=OFF -DGGML_OPENMP=OFF -DLLAMA_OPENSSL=OFF -DBUILD_SHARED_LIBS=OFF \
+            -DLLAMA_BUILD_TESTS=OFF -DLLAMA_BUILD_EXAMPLES=OFF -DLLAMA_USE_PREBUILT_UI=OFF \
+            -DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded
+          bash packaging/ci-run.sh "llama.cpp build (Windows)" cmake --build llama-src/build --config Release --target llama-server -j 4
+          mkdir -p llama-win
+          cp "$(find llama-src/build -name llama-server.exe | head -1)" llama-win/
+
+      - name: Build FrozenAI.exe
+        run: |
+          pip install . pyinstaller pillow
+          python packaging/make_icon.py build/icon.ico
+          bash packaging/ci-run.sh "PyInstaller" pyinstaller --noconfirm --clean --windowed --name FrozenAI \
+            --icon build/icon.ico --add-data "frozen_ai/ui;frozen_ai/ui" \
+            --add-binary "llama-win/llama-server.exe;llama" --collect-submodules frozen_ai \
+            --distpath dist --workpath build/pyi packaging/windows/FrozenAI.py
+
+      - name: Check the built app
+        run: |
+          ./dist/FrozenAI/FrozenAI.exe --selftest selftest.json &
+          for i in $(seq 1 60); do [ -f selftest.json ] && break; sleep 1; done
+          cat selftest.json || true
+          python - <<'PY'
+          import json, sys
+          r = json.load(open("selftest.json"))
+          bad = [k for k in ("ui", "llama_server", "llama_server_runs") if not r.get(k)]
+          if bad:
+              print(f"::error title=Windows app check::these parts are missing or broken: {bad} ({r})")
+              sys.exit(1)
+          PY
+
+      - name: Build the installer
+        run: |
+          ISCC="/c/Program Files (x86)/Inno Setup 6/ISCC.exe"
+          if [ ! -f "$ISCC" ]; then choco install innosetup -y --no-progress >/dev/null; fi
+          bash packaging/ci-run.sh "Inno Setup" "$ISCC" "/DAppVersion=$APP_VERSION" packaging/windows/FrozenAI.iss
+          (cd dist && 7z a -tzip "FrozenAI-$APP_VERSION-portable-win64.zip" FrozenAI >/dev/null)
+          ls -la dist
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: FrozenAI-Windows
+          path: |
+            dist/FrozenAI-Setup-*.exe
+            dist/FrozenAI-*-portable-win64.zip
+          if-no-files-found: error
+
+  android:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Cache llama-server for Android
+        id: llama
+        uses: actions/cache@v4
+        with:
+          path: llama-android
+          key: llama-android-${{ env.LLAMA_TAG }}-v1
+
+      - name: Build llama-server for Android (arm64 and 32-bit arm)
+        if: steps.llama.outputs.cache-hit != 'true'
+        run: |
+          NDK="${ANDROID_NDK_LATEST_HOME:-$ANDROID_NDK_HOME}"
+          echo "NDK: $NDK"
+          git clone --depth 1 --branch "$LLAMA_TAG" https://github.com/ggml-org/llama.cpp llama-src
+          for ABI in arm64-v8a armeabi-v7a; do
+            bash packaging/ci-run.sh "llama.cpp configure ($ABI)" cmake -S llama-src -B "llama-src/build-$ABI" \
+              -DCMAKE_TOOLCHAIN_FILE="$NDK/build/cmake/android.toolchain.cmake" \
+              -DANDROID_ABI="$ABI" -DANDROID_PLATFORM=android-26 -DANDROID_STL=c++_static \
+              -DCMAKE_BUILD_TYPE=Release -DGGML_NATIVE=OFF -DGGML_OPENMP=OFF -DGGML_LLAMAFILE=OFF \
+              -DLLAMA_OPENSSL=OFF -DBUILD_SHARED_LIBS=OFF -DLLAMA_BUILD_TESTS=OFF \
+              -DLLAMA_BUILD_EXAMPLES=OFF -DLLAMA_USE_PREBUILT_UI=OFF
+            bash packaging/ci-run.sh "llama.cpp build ($ABI)" cmake --build "llama-src/build-$ABI" --target llama-server -j 4
+            mkdir -p "llama-android/$ABI"
+            "$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-strip" -o "llama-android/$ABI/libllama_server.so" \
+              "$(find "llama-src/build-$ABI" -name llama-server -type f | head -1)"
+          done
+          ls -la llama-android/*
+
+      - name: Put llama-server into the app
+        run: |
+          mkdir -p android/app/src/main/jniLibs
+          cp -r llama-android/* android/app/src/main/jniLibs/
+
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.14.3"
+
+      - name: Test and build the APK
+        run: bash packaging/ci-run.sh "Android build" gradle --no-daemon -p android testDebugUnitTest assembleDebug
+
+      - name: Name the APK
+        run: cp android/app/build/outputs/apk/debug/app-debug.apk "FrozenAI-$APP_VERSION-debug.apk"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: FrozenAI-Android
+          path: FrozenAI-*-debug.apk
+          if-no-files-found: error

@@ -40,6 +40,12 @@ own encrypted vault on their own device.
 - **OpenAI-compatible server** (`frozen serve`) so Liberty or any chat front end
   can use Frozen AI as one of its models.
 
+## Apps for Windows and Android
+
+No terminal needed: a Windows installer and an Android app with the same bright,
+large-print screen. Pick a brain size, open your vault, chat, and play answers as
+tones. See [docs/apps.md](docs/apps.md). From source on any PC: `pip install -e . && frozen app`.
+
 ## Quick start (PC, Pi or Termux)
 
 ```bash
@@ -59,6 +65,7 @@ source .venv/bin/activate && frozen init && frozen chat
 
 | Command | What it does |
 |---|---|
+| `frozen app` | open the app window (same as the Windows app) |
 | `frozen tiers` | what this device can run |
 | `frozen init [--light]` | create your encrypted vault (`--light` unlocks faster on old phones) |
 | `frozen teach TEXT` / `facts` / `recall QUERY` / `forget TEXT` / `forget --all` | manage what it knows about you |
