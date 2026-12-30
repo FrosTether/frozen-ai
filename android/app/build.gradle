@@ -1,0 +1,41 @@
+plugins {
+    id 'com.android.application'
+}
+
+android {
+    namespace 'tech.finux.frozenai'
+    compileSdk 35
+
+    defaultConfig {
+        applicationId 'tech.finux.frozenai'
+        minSdk 26
+        targetSdk 35
+        versionCode 1
+        versionName '0.2.0'
+        // llama-server is built for these by .github/workflows/apps.yml (old 32-bit phones too)
+        ndk { abiFilters 'arm64-v8a', 'armeabi-v7a' }
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+
+    // The phone shows the very same page as the PC app.
+    sourceSets {
+        main { assets.srcDirs += ['../../frozen_ai/ui'] }
+    }
+
+    // llama-server is a program, not a library: it must be unpacked to disk to run.
+    packaging {
+        jniLibs { useLegacyPackaging = true }
+    }
+
+    testOptions { unitTests.returnDefaultValues = true }
+}
+
+dependencies {
+    implementation 'androidx.core:core:1.13.1'
+    testImplementation 'junit:junit:4.13.2'
+    testImplementation 'org.json:json:20240303'
+}

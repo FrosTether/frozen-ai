@@ -1,0 +1,350 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Frozen AI</title>
+<style>
+  /* Bright, large and high-contrast on purpose: easy to read on a phone or a PC. */
+  :root { --ink:#000; --paper:#fff; --blue:#0033cc; --blue-soft:#e6ecff; --green:#006b2e; --red:#b00020;
+          --line:#000; --muted:#333; --yellow:#fff3b0; }
+  * { box-sizing: border-box; }
+  html, body { margin:0; background:var(--paper); color:var(--ink); }
+  body { font: 22px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, Arial, sans-serif; }
+  header { display:flex; align-items:center; gap:14px; padding:14px 18px; border-bottom:4px solid var(--line); flex-wrap:wrap; }
+  header h1 { font-size:30px; margin:0; letter-spacing:.5px; }
+  .chip { border:3px solid var(--line); border-radius:999px; padding:4px 14px; font-weight:700; font-size:18px; background:var(--yellow); }
+  .chip.ok { background:#c8f7d4; } .chip.bad { background:#ffd6dc; }
+  nav { display:flex; gap:8px; padding:10px 18px; border-bottom:3px solid var(--line); flex-wrap:wrap; }
+  nav button { font-size:22px; }
+  main { padding:18px; max-width:980px; margin:0 auto; }
+  button, .btn { font:inherit; font-weight:700; border:3px solid var(--line); background:var(--paper); color:var(--ink);
+           border-radius:14px; padding:12px 20px; min-height:60px; cursor:pointer; }
+  button.primary { background:var(--blue); color:#fff; border-color:var(--blue); }
+  button.on { background:var(--ink); color:var(--paper); }
+  button.danger { color:var(--red); border-color:var(--red); }
+  button:disabled { opacity:.45; cursor:default; }
+  button:focus-visible, input:focus-visible, textarea:focus-visible { outline:5px solid #ffb000; outline-offset:2px; }
+  input, textarea { font:inherit; width:100%; border:3px solid var(--line); border-radius:12px; padding:14px; background:#fff; color:#000; }
+  label { display:block; font-weight:700; margin:16px 0 6px; }
+  .card { border:3px solid var(--line); border-radius:16px; padding:16px 18px; margin:14px 0; }
+  .tier { display:flex; flex-direction:column; align-items:flex-start; text-align:left; width:100%; margin:10px 0; gap:4px; }
+  .tier small { font-weight:400; font-size:19px; color:var(--muted); }
+  .tier.best { border-color:var(--blue); border-width:5px; }
+  .row { display:flex; gap:12px; flex-wrap:wrap; align-items:center; }
+  .hint { color:var(--muted); font-size:19px; }
+  .error { background:#ffd6dc; border:3px solid var(--red); border-radius:12px; padding:12px 16px; margin:12px 0; font-weight:700; }
+  .bar { height:34px; border:3px solid var(--line); border-radius:12px; overflow:hidden; background:#fff; }
+  .bar > div { height:100%; background:var(--blue); width:0; transition:width .4s; }
+  #msgs { display:flex; flex-direction:column; gap:14px; margin-bottom:16px; }
+  .msg { border:3px solid var(--line); border-radius:16px; padding:14px 16px; white-space:pre-wrap; word-wrap:break-word; }
+  .msg.you { background:var(--blue-soft); align-self:flex-end; max-width:88%; }
+  .msg.ai { background:#fff; max-width:96%; }
+  .msg .tag { display:block; font-size:17px; color:var(--muted); margin-top:8px; font-weight:700; }
+  .tones { margin-top:10px; }
+  .tones button { min-height:52px; padding:8px 14px; font-size:19px; }
+  audio { width:100%; margin-top:10px; }
+  #composer { position:sticky; bottom:0; background:var(--paper); padding:12px 0; border-top:3px solid var(--line); }
+  #composer textarea { min-height:90px; resize:vertical; }
+  .fact { display:flex; justify-content:space-between; align-items:center; gap:12px; border-bottom:2px solid var(--line); padding:10px 0; }
+  .hidden { display:none !important; }
+  code, .code { font-family: ui-monospace, Consolas, monospace; background:var(--yellow); padding:2px 8px; border-radius:8px; font-weight:700; }
+</style>
+</head>
+<body>
+<header>
+  <h1>❄ Frozen AI</h1>
+  <span id="chip" class="chip">Starting…</span>
+</header>
+<nav id="nav" class="hidden">
+  <button data-go="chat">Chat</button>
+  <button data-go="notes">My notes</button>
+  <button data-go="tones">Read tones</button>
+  <button data-go="settings">Settings</button>
+</nav>
+<main>
+  <div id="err" class="error hidden" role="alert"></div>
+
+  <!-- 1. Pick a brain size and download it -->
+  <section id="setup" class="hidden">
+    <h2>Pick a brain size</h2>
+    <p class="hint">Frozen AI runs on this device. A bigger brain is smarter but needs more memory. The blue one fits best.</p>
+    <div id="tierList"></div>
+    <div id="pcOnly" class="hidden">
+      <button class="tier" id="pcOnlyBtn">No brain on this phone: use my PC for every answer
+        <small>Your notes still stay on this phone. Set up your PC's address in Settings.</small></button>
+    </div>
+    <div id="dlBox" class="card hidden">
+      <p><b>Downloading the brain…</b> <span id="dlText"></span></p>
+      <div class="bar"><div id="dlBar"></div></div>
+      <p class="hint">This happens once. You can keep the app open while it finishes.</p>
+    </div>
+  </section>
+
+  <!-- 2. Open the vault -->
+  <section id="unlock" class="hidden">
+    <h2>Open your vault</h2>
+    <p class="hint">Your vault is where Frozen AI keeps what you teach it. It is locked with your passphrase and never leaves this device. A new name makes a new vault.</p>
+    <label for="user">Your name</label>
+    <input id="user" autocomplete="username">
+    <label for="pass">Passphrase (8 or more characters)</label>
+    <input id="pass" type="password" autocomplete="current-password">
+    <div class="row" style="margin-top:12px">
+      <button class="primary" id="unlockBtn">Open my vault</button>
+      <button id="showPass">Show passphrase</button>
+    </div>
+    <p class="hint">Nobody can reset a forgotten passphrase, not even the Frozen AI team. Write it down somewhere safe.</p>
+  </section>
+
+  <!-- 3. Chat -->
+  <section id="chat" class="hidden">
+    <div id="msgs"></div>
+    <div id="composer">
+      <textarea id="prompt" placeholder="Ask anything. Type 'remember: ...' to teach it about you."></textarea>
+      <div class="row" style="margin-top:10px">
+        <button class="primary" id="send">Send</button>
+        <span class="hint" id="routeHint"></span>
+      </div>
+    </div>
+  </section>
+
+  <!-- 4. Notes -->
+  <section id="notes" class="hidden">
+    <h2>What Frozen AI knows about you</h2>
+    <label for="newFact">Teach it something new</label>
+    <div class="row"><input id="newFact" style="flex:1"><button class="primary" id="addFact">Remember</button></div>
+    <div id="factList" class="card"></div>
+  </section>
+
+  <!-- 5. Read tones -->
+  <section id="tones" class="hidden">
+    <h2>Read a tone file</h2>
+    <p class="hint">Pick a sound file that Frozen AI made (a .wav). If it was locked, type its tone passphrase.</p>
+    <input id="wavFile" type="file" accept="audio/wav,audio/x-wav,.wav">
+    <label for="decodePass">Tone passphrase (only for locked tones)</label>
+    <input id="decodePass" type="password">
+    <div class="row" style="margin-top:12px"><button class="primary" id="decodeBtn">Read it</button></div>
+    <div id="decoded" class="card hidden"></div>
+  </section>
+
+  <!-- 6. Settings -->
+  <section id="settings" class="hidden">
+    <h2>Settings</h2>
+    <div class="card">
+      <h3>Brain size</h3>
+      <p id="tierNow"></p>
+      <button id="changeTier">Change brain size</button>
+    </div>
+    <div class="card" id="pcCard">
+      <h3>Send hard questions to my PC</h3>
+      <p class="hint">On your PC, open Frozen AI, go to Settings and turn on "Let my phone use this PC". Type the address and code it shows.</p>
+      <label for="pcUrl">PC address</label>
+      <input id="pcUrl" placeholder="http://192.168.1.20:8726">
+      <label for="pcCode">Code</label>
+      <input id="pcCode" placeholder="six words">
+      <div class="row" style="margin-top:12px"><button class="primary" id="savePc">Save</button><button id="clearPc">Stop using my PC</button></div>
+      <p id="pcSaved" style="font-weight:700;color:var(--green)"></p>
+    </div>
+    <div class="card hidden" id="lanCard">
+      <h3>Let my phone use this PC</h3>
+      <p class="hint">Turns this PC into the big brain for your phone on your home Wi-Fi. Only someone with the code can use it. Windows may ask to allow it through the firewall: allow it on private networks only.</p>
+      <div class="row"><button id="lanBtn">Turn on</button><button id="lanNew" class="hidden">New code</button></div>
+      <div id="lanInfo" class="hidden">
+        <p>Address: <span class="code" id="lanAddr"></span></p>
+        <p>Code: <span class="code" id="lanCode"></span></p>
+      </div>
+    </div>
+    <div class="card">
+      <div class="row"><button id="lockBtn">Lock my vault</button><button id="quitBtn" class="danger hidden">Quit Frozen AI</button></div>
+    </div>
+    <p class="hint">Frozen AI is open source (Apache 2.0): github.com/FrosTether/frozen-ai</p>
+  </section>
+</main>
+
+<script>
+"use strict";
+// ---------------------------------------------------------------- calls
+// On Android the Java side answers through window.FrozenAndroid; on a PC the
+// local Python app answers at /app/*. Same calls, same answers.
+const AND = window.FrozenAndroid || null;
+let seq = 0; const pend = {};
+window.__fa = (id, kind, data) => {
+  const p = pend[id]; if (!p) return;
+  if (kind === "tok") { if (p.onTok) p.onTok(data); return; }
+  delete pend[id];
+  if (kind === "done") p.res(typeof data === "string" ? JSON.parse(data) : data);
+  else p.rej(new Error(data));
+};
+function call(method, args = {}, onTok) {
+  if (AND) return new Promise((res, rej) => { const id = ++seq; pend[id] = { res, rej, onTok }; AND.call(id, method, JSON.stringify(args)); });
+  if (method === "chat") return pcChat(args, onTok);
+  return fetch("/app/" + method, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(args) })
+    .then(async r => { const j = await r.json(); if (!r.ok) throw new Error(j.error || "Something went wrong"); return j; });
+}
+async function pcChat(args, onTok) {
+  const r = await fetch("/app/chat", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(args) });
+  const rd = r.body.getReader(); const dec = new TextDecoder(); let buf = "", fin = null;
+  for (;;) {
+    const { value, done } = await rd.read(); if (done) break;
+    buf += dec.decode(value, { stream: true });
+    let i; while ((i = buf.indexOf("\n")) >= 0) {
+      const line = buf.slice(0, i); buf = buf.slice(i + 1); if (!line.trim()) continue;
+      const o = JSON.parse(line);
+      if (o.t !== undefined) onTok(o.t); else if (o.error) throw new Error(o.error); else if (o.done) fin = o;
+    }
+  }
+  if (!fin) throw new Error("The answer was cut off.");
+  return fin;
+}
+
+// ---------------------------------------------------------------- helpers
+const $ = id => document.getElementById(id);
+let st = null, view = null, busy = false;
+function show(id) {
+  for (const s of document.querySelectorAll("main > section")) s.classList.toggle("hidden", s.id !== id);
+  for (const b of document.querySelectorAll("nav button")) b.classList.toggle("on", b.dataset.go === id);
+  view = id; if (id === "notes") loadFacts(); if (id === "settings") fillSettings();
+}
+function err(msg) { const e = $("err"); e.textContent = msg || ""; e.classList.toggle("hidden", !msg); if (msg) e.scrollIntoView({ block: "nearest" }); }
+function el(tag, attrs = {}, text) { const e = document.createElement(tag); Object.assign(e, attrs); if (text !== undefined) e.textContent = text; return e; }
+function gb(n) { return n >= 10 ? Math.round(n) + " GB" : n.toFixed(1) + " GB"; }
+async function safe(fn) { err(""); try { return await fn(); } catch (e) { err(e.message); } }
+const TIER_NAMES = { relay: "No brain here", nano: "Tiny", small: "Small", default: "Full", big: "Huge" };
+
+// ---------------------------------------------------------------- status
+function chip() {
+  const c = $("chip"); c.className = "chip";
+  if (st.download && st.download.active) { c.textContent = "Downloading the brain"; return; }
+  if (st.tier === "relay") { c.textContent = st.pc_set ? "Using my PC" : "Set up my PC in Settings"; c.classList.add(st.pc_set ? "ok" : "bad"); return; }
+  const m = { off: "Brain off", starting: "Brain starting…", ready: "Brain ready", error: "Brain stopped", missing: "Brain program missing" };
+  c.textContent = m[st.server] || st.server; if (st.server === "ready") c.classList.add("ok"); if (st.server === "error" || st.server === "missing") c.classList.add("bad");
+}
+async function refresh() {
+  try { st = await call("status"); } catch (e) { err(e.message); return; }
+  chip();
+  if (st.server_error && (st.server === "error" || st.server === "missing")) err(st.server_error);
+  if (st.download && st.download.error) err(st.download.error);
+  const needSetup = !st.tier || (!st.model_ready && st.tier !== "relay");
+  $("nav").classList.toggle("hidden", needSetup || !st.unlocked);
+  if (needSetup) { if (view !== "setup") showSetup(); else updateDl(); return; }
+  if (!st.unlocked) { if (view !== "unlock") { show("unlock"); $("user").value = st.user || ""; } return; }
+  if (view === "setup" || view === "unlock" || !view) show("chat");
+}
+function showSetup() {
+  show("setup");
+  const list = $("tierList"); list.innerHTML = "";
+  for (const t of st.tiers) {
+    const b = el("button", { className: "tier" + (t.name === st.recommended ? " best" : "") });
+    b.append(el("span", {}, `${TIER_NAMES[t.name] || t.name}: ${t.model}${t.name === st.recommended ? "  (best fit)" : ""}`));
+    b.append(el("small", {}, `${gb(t.file_gb)} download, needs about ${gb(t.ram_gb)} of memory${t.fits ? "" : " (more than this device has)"}. Good for: ${t.does}.`));
+    b.onclick = () => safe(async () => { st = await call("setup", { tier: t.name }); updateDl(); });
+    list.append(b);
+  }
+  $("pcOnly").classList.toggle("hidden", st.platform !== "android");
+  updateDl();
+}
+function updateDl() {
+  const d = st.download || {}; $("dlBox").classList.toggle("hidden", !d.active);
+  if (d.active) { const pct = d.total ? Math.min(100, 100 * d.done / d.total) : 0;
+    $("dlBar").style.width = pct + "%"; $("dlText").textContent = `${gb(d.done / 1e9)} of ${gb(d.total / 1e9)} (${Math.floor(pct)}%)`; }
+  for (const b of document.querySelectorAll("#tierList button")) b.disabled = !!d.active;
+}
+$("pcOnlyBtn").onclick = () => safe(async () => { st = await call("setup", { tier: "relay" }); await refresh(); });
+
+// ---------------------------------------------------------------- unlock
+$("showPass").onclick = () => { const p = $("pass"); p.type = p.type === "password" ? "text" : "password"; $("showPass").textContent = p.type === "password" ? "Show passphrase" : "Hide passphrase"; };
+$("unlockBtn").onclick = () => safe(async () => {
+  $("unlockBtn").disabled = true; $("unlockBtn").textContent = "Opening…";
+  try { st = await call("unlock", { user: $("user").value, pass: $("pass").value }); $("pass").value = ""; await refresh(); }
+  finally { $("unlockBtn").disabled = false; $("unlockBtn").textContent = "Open my vault"; }
+});
+$("pass").addEventListener("keydown", e => { if (e.key === "Enter") $("unlockBtn").click(); });
+
+// ---------------------------------------------------------------- chat
+function addMsg(who, text) { const m = el("div", { className: "msg " + who }, text); $("msgs").append(m); m.scrollIntoView({ block: "end" }); return m; }
+async function send() {
+  const prompt = $("prompt").value.trim(); if (!prompt || busy) return;
+  busy = true; $("send").disabled = true; err(""); $("prompt").value = "";
+  addMsg("you", prompt);
+  const m = addMsg("ai", ""); const body = el("span"); m.append(body); let text = "";
+  for (const old of document.querySelectorAll(".tones")) old.remove();   // tones are for the newest answer only
+  try {
+    const fin = await call("chat", { prompt }, t => { text += t; body.textContent = text; m.scrollIntoView({ block: "end" }); });
+    const where = fin.route === "upstream" ? "answered by your PC" : "answered on this device";
+    let tag = where; if (fin.learned) tag += " · remembered: " + fin.learned; if (fin.forgot) tag += ` · forgot ${fin.forgot} note(s)`;
+    m.append(el("span", { className: "tag" }, tag));
+    m.append(toneButtons());
+  } catch (e) { body.textContent = text; err(e.message); }
+  finally { busy = false; $("send").disabled = false; $("prompt").focus(); }
+}
+function toneButtons() {
+  const box = el("div", { className: "tones row" });
+  const out = el("div", { style: "width:100%" });
+  const passIn = el("input", { type: "password", className: "hidden", placeholder: "Tone passphrase for locked tones", style: "width:100%" });
+  const play = (mode, label) => { const b = el("button", {}, label); b.onclick = () => safe(async () => {
+    const pass = passIn.value;
+    if (mode === "locked" && passIn.classList.contains("hidden")) { passIn.classList.remove("hidden"); passIn.focus(); throw new Error("Type a tone passphrase (8 or more characters) in the box, then press Locked tones again. The other device needs the same one."); }
+    const r = await call("wave", { mode, pass });
+    out.innerHTML = "";
+    const src = "data:audio/wav;base64," + r.wav_b64;
+    const a = el("audio", { controls: true, src }); out.append(a); a.play().catch(() => {});
+    const row = el("div", { className: "row" });
+    if (AND) { const s = el("button", {}, "Share this sound"); s.onclick = () => call("share_wave", { wav_b64: r.wav_b64 }).catch(e => err(e.message)); row.append(s); }
+    else { const s = el("a", { className: "btn", href: src, download: "frozen-ai-" + mode + ".wav" }, "Save this sound"); row.append(s); }
+    row.append(el("span", { className: "hint" }, `${r.seconds} seconds${mode === "locked" ? ", locked" : ""}`));
+    out.append(row);
+  }); return b; };
+  box.append(play("data", "Play as tones"), play("locked", "Locked tones"), play("music", "Play as music"), passIn, out);
+  return box;
+}
+$("send").onclick = send;
+$("prompt").addEventListener("keydown", e => { if (e.key === "Enter" && !e.shiftKey && !AND) { e.preventDefault(); send(); } });
+
+// ---------------------------------------------------------------- notes
+async function loadFacts() { await safe(async () => drawFacts(await call("facts"))); }
+function drawFacts(r) {
+  const list = $("factList"); list.innerHTML = "";
+  if (!r.facts.length) { list.append(el("p", { className: "hint" }, "Nothing yet. Teach it something above, or type 'remember: ...' in the chat.")); return; }
+  for (const f of r.facts) {
+    const row = el("div", { className: "fact" }); row.append(el("span", {}, f.text));
+    const b = el("button", { className: "danger" }, "Forget"); b.onclick = () => safe(async () => drawFacts(await call("forget", { text: f.id })));
+    row.append(b); list.append(row);
+  }
+}
+$("addFact").onclick = () => safe(async () => { const t = $("newFact").value.trim(); if (!t) return; drawFacts(await call("teach", { text: t })); $("newFact").value = ""; });
+
+// ---------------------------------------------------------------- read tones
+$("decodeBtn").onclick = () => safe(async () => {
+  const f = $("wavFile").files[0]; if (!f) throw new Error("Pick a sound file first.");
+  const b64 = await new Promise((res, rej) => { const r = new FileReader(); r.onload = () => res(String(r.result).split(",")[1]); r.onerror = rej; r.readAsDataURL(f); });
+  $("decodeBtn").disabled = true; $("decodeBtn").textContent = "Reading…";
+  try { const r = await call("decode", { wav_b64: b64, pass: $("decodePass").value });
+    const d = $("decoded"); d.classList.remove("hidden"); d.textContent = (r.locked ? "Unlocked: " : "") + r.text; }
+  finally { $("decodeBtn").disabled = false; $("decodeBtn").textContent = "Read it"; }
+});
+
+// ---------------------------------------------------------------- settings
+function fillSettings() {
+  $("tierNow").textContent = st.tier === "relay" ? "No brain on this device: every answer comes from your PC." :
+    `${TIER_NAMES[st.tier] || st.tier}: ${(st.tiers.find(t => t.name === st.tier) || {}).model || ""}`;
+  $("pcUrl").value = st.pc_url || "";
+  const isPc = st.platform !== "android";
+  $("lanCard").classList.toggle("hidden", !isPc); $("quitBtn").classList.toggle("hidden", !isPc);
+  $("lanBtn").textContent = st.lan.on ? "Turn off" : "Turn on"; $("lanBtn").classList.toggle("on", st.lan.on);
+  $("lanInfo").classList.toggle("hidden", !st.lan.on); $("lanNew").classList.toggle("hidden", !st.lan.on);
+  $("lanAddr").textContent = st.lan.address; $("lanCode").textContent = st.lan.code;
+}
+$("changeTier").onclick = () => showSetup();
+$("savePc").onclick = () => safe(async () => { st = await call("set_pc", { url: $("pcUrl").value, code: $("pcCode").value }); $("pcCode").value = ""; fillSettings(); chip(); $("pcSaved").textContent = st.pc_set ? "Saved. Hard questions now go to your PC when it's on." : ""; });
+$("clearPc").onclick = () => safe(async () => { st = await call("set_pc", { url: "", code: "" }); fillSettings(); chip(); });
+$("lanBtn").onclick = () => safe(async () => { st = await call("set_lan", { on: !st.lan.on }); fillSettings(); });
+$("lanNew").onclick = () => safe(async () => { st = await call("new_lan_code"); fillSettings(); });
+$("lockBtn").onclick = () => safe(async () => { st = await call("lock"); $("msgs").innerHTML = ""; view = null; await refresh(); });
+$("quitBtn").onclick = () => safe(async () => { await call("quit"); document.body.innerHTML = "<main><h2>Frozen AI is closed.</h2><p>You can close this window.</p></main>"; });
+for (const b of document.querySelectorAll("nav button")) b.onclick = () => show(b.dataset.go);
+
+refresh();
+setInterval(() => { if (!busy) refresh(); }, 2000);
+</script>
+</body>
+</html>
