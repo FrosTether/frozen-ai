@@ -9,6 +9,11 @@ on:
       - 'packaging/ci-run.sh'
   workflow_dispatch:
 
+# Supersede stale PR builds. Each manual release has its own group.
+concurrency:
+  group: frozen-android-release-${{ github.event.pull_request.number || github.run_id }}-${{ github.event_name }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 permissions:
   contents: read
 
@@ -45,8 +50,14 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.14.3'
-      - name: Test and compile unsigned production APK
-        run: bash packaging/ci-run.sh 'Android release build' gradle --no-daemon -p android testDebugUnitTest assembleRelease
+      # apps.yml runs testDebugUnitTest on every PR. Manual releases run independently.
+      - name: Compile unsigned production APK
+        run: |
+          tasks=(assembleRelease)
+          if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch ]]; then
+            tasks=(testDebugUnitTest assembleRelease)
+          fi
+          bash packaging/ci-run.sh 'Android release build' gradle --no-daemon -p android "${tasks[@]}"
       - name: Verify app package and native libraries
         run: |
           set -euo pipefail
