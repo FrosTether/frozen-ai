@@ -18,6 +18,7 @@ train = ["torch", "transformers", "peft", "trl", "datasets"]
 
 [project.scripts]
 frozen = "frozen_ai.cli:main"
+dido = "frozen_ai.dido:main"
 
 [tool.setuptools]
 packages = ["frozen_ai"]

@@ -25,11 +25,14 @@ class Reply:
     route: str = ""
     learned: str | None = None
     forgot: int = 0
+    dino: dict | None = None        # a dino/act request waiting for dido (never run here)
+    dino_error: str | None = None   # why a request in the reply was refused
 
 
 class Engine:
-    def __init__(self, vault: Vault, router: Router, recall_k: int = 5, history_n: int = 6):
+    def __init__(self, vault: Vault, router: Router, recall_k: int = 5, history_n: int = 6, act: bool = False):
         self.vault, self.router = vault, router
+        self.act = act  # let the model ask for dino/act actions (they still wait for dido)
         self.recall_k, self.history_n = recall_k, history_n
 
     def build_messages(self, prompt: str) -> list[dict]:
@@ -41,6 +44,9 @@ class Engine:
             sys += "\n\nWhat this user taught you:\n" + "\n".join(fact_lines)
         if recalled:
             sys += "\n\nRelated past conversation:\n" + "\n".join(recalled)
+        if self.act:
+            from .dino import ACT_PROMPT
+            sys += "\n\n" + ACT_PROMPT
         return [{"role": "system", "content": sys}, *self.vault.recent(self.history_n),
                 {"role": "user", "content": prompt}]
 
@@ -62,4 +68,14 @@ class Engine:
         text = "".join(tokens)
         self.vault.add_turn("user", prompt)
         self.vault.add_turn("assistant", text)
-        return Reply(text=text, tokens=tokens, route=route, learned=learned, forgot=forgot)
+        rep = Reply(text=text, tokens=tokens, route=route, learned=learned, forgot=forgot)
+        if self.act:
+            # User mode ends here: a request is only saved for dido. Nothing in it runs.
+            from .dino import ActError, Dino, parse_requests
+            goal, steps = parse_requests(text)
+            if steps:
+                try:
+                    rep.dino = Dino(self.vault).request(steps, goal=goal or prompt[:120], source="frozen-ai")
+                except ActError as e:
+                    rep.dino_error = str(e)
+        return rep
