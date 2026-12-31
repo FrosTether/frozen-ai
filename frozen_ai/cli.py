@@ -406,6 +406,43 @@ def _token(a, T):
               "It is NOT encrypted: delete it after training.")
 
 
+def cmd_reward(a):
+    from . import reward as RW
+    if a.action == "round":
+        r = RW.make_round(a.network, a.seed_block, a.height, a.deadline, a.model_sha256, a.pot, a.start,
+                          questions=a.questions, checks=a.checks)
+        _save_json(a.out or "frozen-reward-round.json", r)
+        print(f"Round {RW.round_id(r)[:16]} written. Send the file to runners, and take claims only until block {a.deadline}.")
+        return
+    if not a.round:
+        sys.exit("give --round: the round file from a checker")
+    r = RW.load(a.round)
+    RW.check_round(r)
+    if not a.model:
+        sys.exit("give --model: your copy of the model file the round pinned")
+    backend = Backend(a.local)
+    if a.action == "prove":
+        if not a.address:
+            sys.exit("give --address: your Qoin.me address (64 hex)")
+        claim = RW.prove(r, a.address, backend, Path(a.model))
+        out = a.out or "frozen-reward-claim.json"
+        _save_json(out, claim)
+        print(f"Answered {len(claim['answers'])} public questions. Send {out} to the checkers.")
+        print("It holds your address and those answers only: nothing from your vault or chats.")
+        return
+    if not a.deadline_block or not a.files:
+        sys.exit("check: give the claim files and --deadline-block (the id of the round's deadline block)")
+    claims = [RW.load(f) for f in a.files]
+    verdicts = RW.check(r, claims, backend, Path(a.model), a.deadline_block)
+    for v in verdicts:
+        print(f"{'PASS' if v.ok else 'FAIL'} {v.address[:16]} {v.why}")
+    text = RW.sheet(r, verdicts)
+    out = Path(a.out or "frozen-reward-sheet.txt")
+    out.write_text(text, "utf-8")
+    print(f"Wrote {out}. Compare it with the other checkers' sheets, then approve it line by line with")
+    print(f"  qoinlocker approve-sheet PORT WALLET {out} approval.tx")
+
+
 def cmd_export(a):
     n = Vault.open(_user(a), _pass()).export_training(Path(a.out))
     print(f"Wrote {n} examples to {a.out}. It is NOT encrypted: keep it on your own device.")
@@ -511,6 +548,23 @@ def main(argv=None):
     s.add_argument("rest", nargs=argparse.REMAINDER)
     s.set_defaults(fn=lambda a: __import__("frozen_ai.dido", fromlist=["main"]).main(
         (["--user", a.user] if a.user else []) + a.rest))
+
+    s = sub.add_parser("reward", help="earn test FrostQoins for running Frozen AI: answer a round's public questions")
+    s.add_argument("action", choices=["prove", "check", "round"])
+    s.add_argument("files", nargs="*", help="check: claim files")
+    s.add_argument("--round", help="the round file")
+    s.add_argument("--model", help="your copy of the model file the round pinned")
+    s.add_argument("--local", default=DEFAULT_LOCAL, help="your model server")
+    s.add_argument("--address", help="prove: your Qoin.me address")
+    s.add_argument("--deadline-block", help="check: id of the round's deadline block")
+    s.add_argument("--out", help="file to write")
+    for k in ("network", "seed-block", "model-sha256"):
+        s.add_argument("--" + k, help="round: 64 hex")
+    for k in ("height", "deadline", "pot", "start"):
+        s.add_argument("--" + k, type=int, help="round: whole number")
+    s.add_argument("--questions", type=int, default=8)
+    s.add_argument("--checks", type=int, default=3)
+    s.set_defaults(fn=cmd_reward)
 
     s = sub.add_parser("export", help="write your own data as JSONL for a personal adapter"); s.add_argument("out"); s.set_defaults(fn=cmd_export)
     s = sub.add_parser("pin", help="record a model file's SHA-256"); s.add_argument("model"); s.set_defaults(fn=cmd_pin)

@@ -30,6 +30,8 @@ Limits in this version, on purpose:
 - In the current frost-qore code, running a verifying node or IceLynx earns
   nothing; rewards go to miners and sealers. Paying verifier nodes would be a
   consensus change in frost-qore, not something Frozen AI can add.
+- Running the model itself can earn test coins through `frozen reward`; see
+  [reward.md](reward.md).
 
 Build the two programs first, in a frost-qore checkout:
 

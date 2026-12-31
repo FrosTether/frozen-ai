@@ -42,6 +42,9 @@ own encrypted vault on their own device.
   dino/act request, and `dido` (like sudo) shows each step and runs nothing until
   you type your vault passphrase. Every run has Undo. See
   [docs/dino-act.md](docs/dino-act.md).
+- **Node reward (test chain):** answer a round's public questions with your
+  own model and earn test FrostQoins from the AI-trainer share. Nothing from
+  your vault is sent. See [docs/reward.md](docs/reward.md).
 - **OpenAI-compatible server** (`frozen serve`) so Liberty or any chat front end
   can use Frozen AI as one of its models.
 
