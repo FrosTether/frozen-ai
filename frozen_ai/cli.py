@@ -139,6 +139,11 @@ def cmd_serve(a):
         print("Warning: passphrases travel in each request; only listen beyond this device behind a VPN or TLS.")
     router = _router(a)
     try:
+        if a.worker_node_port is not None:
+            from .worker_node import validate_port
+            if not a.worker or not a.worker_sample:
+                raise ValueError("--worker-node-port requires --worker and --worker-sample")
+            validate_port(a.worker_node_port)
         if a.worker:
             from .integrity import sha256_file, verify
             from .worker import WorkerIdentity
@@ -155,14 +160,16 @@ def cmd_serve(a):
                 raise ValueError("model changed during verification")
             router.local.model = a.model_name
             httpd = serve(router, a.host, a.port, a.model_name,
-                          worker=WorkerIdentity.load_or_create(), model_sha256=digest)
+                          worker=WorkerIdentity.load_or_create(), model_sha256=digest,
+                          worker_sample=a.worker_sample, worker_node_port=a.worker_node_port)
         else:
-            if a.model_file or a.model_name:
-                raise ValueError("--model-file and --model-name require --worker")
+            if a.model_file or a.model_name or a.worker_sample:
+                raise ValueError("--model-file, --model-name and --worker-sample require --worker")
             httpd = serve(router, a.host, a.port)
     except (ValueError, OSError) as e:
         sys.exit(f"Frozen AI: {e}")
-    print(f"Frozen AI listening on http://{a.host}:{a.port}/v1 (OpenAI-compatible). Ctrl-C to stop.")
+    mode = "sample-only" if a.worker_sample else "OpenAI-compatible"
+    print(f"Frozen AI listening on http://{a.host}:{httpd.server_address[1]}/v1 ({mode}). Ctrl-C to stop.")
     try:
         httpd.serve_forever()
     except KeyboardInterrupt:
@@ -513,6 +520,8 @@ def main(argv=None):
             s.add_argument("--host", default="127.0.0.1")
             s.add_argument("--port", type=int, default=8723)
             s.add_argument("--worker", action="store_true", help="enable local self-attested rehearsal receipts")
+            s.add_argument("--worker-sample", action="store_true", help="sample-only listener, no chat or vault routes (requires --worker)")
+            s.add_argument("--worker-node-port", type=int, help="optional local OM-REHEARSAL qoin-node status port (requires --worker-sample)")
             s.add_argument("--model-file", help="locally pinned model artifact; required with --worker")
             s.add_argument("--model-name", help="backend model name; required with --worker")
         s.set_defaults(fn=fn)

@@ -14,6 +14,7 @@ from __future__ import annotations
 import base64
 import hashlib
 import json
+import re
 import threading
 import time
 import uuid
@@ -26,6 +27,8 @@ from .router import Router
 from .seal import SealError
 from .vault import Vault, VaultError, WrongPassphrase
 from .worker import WorkerIdentity, build_manifest, sign_receipt
+from . import worker_sample as WS
+from . import worker_node as WN
 
 IDLE_LOCK_S = 15 * 60  # an unlocked vault is dropped from memory after 15 idle minutes
 
@@ -57,13 +60,24 @@ class VaultCache:
 
 def make_handler(
     router: Router,
-    cache: VaultCache,
+    cache: VaultCache | None,
     model_name: str,
     worker: WorkerIdentity | None = None,
     model_sha256: str | None = None,
     worker_endpoint: str = "http://127.0.0.1:8723",
     worker_tier: str = "public",
+    worker_sample: bool = False,
+    worker_node_port: int | None = None,
 ):
+    if worker_sample and worker is None:
+        raise ValueError("sample mode requires worker mode")
+    if worker_node_port is not None:
+        if not worker_sample or worker is None:
+            raise ValueError("worker node port requires sample-only worker mode")
+        WN.validate_port(worker_node_port)
+    if not worker_sample and cache is None:
+        raise ValueError("chat mode requires vault cache")
+    sample_slot = threading.BoundedSemaphore(1)
     if worker is not None:
         # Validate configured claims before accepting requests. Restrict worker
         # mode to a local model; an upstream response must not be signed as ours.
@@ -72,6 +86,8 @@ def make_handler(
         router.local.restrict_to_loopback()
         build_manifest(worker, endpoint=worker_endpoint, model_name=model_name,
                        model_sha256=model_sha256, tier=worker_tier)
+        if worker_sample:
+            WS.validate_sample_backend(router.local, model_name)
 
     class Handler(BaseHTTPRequestHandler):
         server_version = "FrozenAI/0.1"
@@ -99,19 +115,95 @@ def make_handler(
             if self.path.rstrip("/") == "/v1/worker/manifest":
                 if not worker:
                     return self._send(404, {"error": "worker mode not enabled"})
+                try:
+                    node_tip = WN.observe_status(worker_node_port).tip if worker_node_port is not None else None
+                except WN.NodeStatusError:
+                    # Never return a stale tip or unsigned/missing fallback
+                    # when local status binding has been explicitly requested.
+                    return self._send(503, {"error": "local rehearsal node status unavailable or invalid"})
                 m = build_manifest(
                     worker,
                     endpoint=worker_endpoint,
                     model_name=model_name,
                     model_sha256=model_sha256,
                     tier=worker_tier,  # type: ignore[arg-type]
+                    node_tip=node_tip,
                 )
                 return self._send(200, m.to_dict())
             if self.path.rstrip("/") == "/health":
                 return self._send(200, {"ok": True})
             self._send(404, {"error": "not found"})
 
+        def _sample(self):
+            if not worker_sample or worker is None:
+                return self._send(404, {"error": "worker sample mode not enabled"})
+            # This is intentionally not an authenticated vault request.
+            if any(name in self.headers for name in ("X-Frozen-User", "X-Frozen-Passphrase",
+                                                     "X-Frozen-Tone-Passphrase")):
+                return self._send(400, {"error": "private headers not permitted"})
+            if self.headers.get_all("Transfer-Encoding"):
+                return self._send(400, {"error": "invalid sample challenge"})
+            lengths = self.headers.get_all("Content-Length") or []
+            types = self.headers.get_all("Content-Type") or []
+            if (len(types) != 1 or not re.fullmatch(
+                    r'application/json(?:\s*;\s*charset\s*=\s*(?:"utf-8"|utf-8))?',
+                    types[0].strip(), flags=re.IGNORECASE)):
+                return self._send(415, {"error": "application/json required"})
+            if len(lengths) != 1 or not re.fullmatch(r"[0-9]{1,3}", lengths[0]):
+                return self._send(400, {"error": "invalid sample challenge"})
+            length = int(lengths[0])
+            if not 1 <= length <= WS.MAX_SAMPLE_REQUEST:
+                return self._send(413, {"error": "invalid sample challenge"})
+            if not sample_slot.acquire(blocking=False):
+                return self._send(429, {"error": "worker sample busy"})
+            try:
+                result = self._sample_response(length)
+            finally:
+                sample_slot.release()
+            # Release before sending so sequential clients do not receive an
+            # erroneous busy response while the previous response flushes.
+            if result is not None:
+                return self._send(*result)
+
+        def _sample_response(self, length):
+            # Cap time spent reading even if the client sends a slow body.
+            # A shutdown here terminates a stalled loopback connection.
+            timer = threading.Timer(3.0, WS._shutdown, args=(self.connection,))
+            timer.daemon = True
+            timer.start()
+            try:
+                raw = self.rfile.read(length)
+            except OSError:
+                return None
+            finally:
+                timer.cancel()
+            if len(raw) != length:
+                return 400, {"error": "invalid sample challenge"}
+            try:
+                nonce = WS.parse_challenge(raw)
+            except ValueError:
+                return 400, {"error": "invalid sample challenge"}
+            try:
+                result = WS.issue_sample(router.local, worker, model_name=model_name,
+                                         model_sha256=model_sha256, nonce=nonce,
+                                         worker_node_port=worker_node_port)
+            except WN.NodeStatusError:
+                return 503, {"error": "local rehearsal node status unavailable or invalid"}
+            except WS.SampleTimeout:
+                return 504, {"error": "local sample timed out"}
+            except WS.SampleMismatch:
+                return 422, {"error": "local model did not exactly echo nonce"}
+            except (WS.SampleError, ValueError):
+                return 502, {"error": "local sample backend failed"}
+            return 200, result
+
         def do_POST(self):
+            if self.path == WS.SAMPLE_PATH:
+                return self._sample()
+            if worker_sample:
+                # A sample listener must never expose the user's vault/chat to
+                # a relay, even if the relay is configured too broadly.
+                return self._send(404, {"error": "not found"})
             try:
                 if self.path.rstrip("/") == "/v1/wave/decode":
                     import io
@@ -192,17 +284,26 @@ def make_handler(
 
 
 def serve(router: Router, host: str = "127.0.0.1", port: int = 8723, model_name: str = "frozen-ai", *,
-          worker: WorkerIdentity | None = None, model_sha256: str | None = None) -> ThreadingHTTPServer:
+          worker: WorkerIdentity | None = None, model_sha256: str | None = None,
+          worker_sample: bool = False, worker_node_port: int | None = None) -> ThreadingHTTPServer:
     # This feature adds a local, opt-in receipt interface, not public discovery.
     if worker is not None and host not in ("127.0.0.1", "localhost"):
         raise ValueError("worker mode is loopback-only")
+    if worker_sample and worker is None:
+        raise ValueError("sample mode requires worker mode")
+    if worker_node_port is not None:
+        if not worker_sample or worker is None:
+            raise ValueError("worker node port requires sample-only worker mode")
+        WN.validate_port(worker_node_port)
     if worker is None:
         return ThreadingHTTPServer((host, port), make_handler(router, VaultCache(), model_name))
     # Resolve ephemeral ports before constructing the signed manifest.
     httpd = ThreadingHTTPServer(("127.0.0.1", port), BaseHTTPRequestHandler)
     try:
         endpoint = f"http://127.0.0.1:{httpd.server_address[1]}"
-        httpd.RequestHandlerClass = make_handler(router, VaultCache(), model_name, worker, model_sha256, endpoint)
+        httpd.RequestHandlerClass = make_handler(
+            router, None if worker_sample else VaultCache(), model_name, worker,
+            model_sha256, endpoint, worker_sample=worker_sample, worker_node_port=worker_node_port)
         return httpd
     except Exception:
         httpd.server_close()
