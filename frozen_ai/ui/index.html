@@ -314,7 +314,7 @@ function didoCard(plan) {
     if (!only.length) throw new Error("Tick at least one step, or press Say no.");
     if (!pw.value) throw new Error("Type your vault passphrase to approve.");
     go.disabled = true; go.textContent = "Running…";
-    try { const r = await call("dido_run", { id: plan.id, pass: pw.value, only }); pw.value = ""; didoDone(c, r); }
+    try { const r = await call("dido_run", { id: plan.id, pass: pw.value, only, hash: plan.hash }); pw.value = ""; didoDone(c, r); }
     finally { go.disabled = false; go.textContent = "Approve and run"; }
   });
   later.onclick = () => { c.className = "dido no"; c.replaceChildren(el("p", {}, "Not run. It's still waiting, and you can approve it later with: dido run " + plan.id)); };
@@ -324,7 +324,7 @@ function didoCard(plan) {
 function didoDone(c, r) {
   c.className = "dido done";
   const undo = el("button", {}, "Undo");
-  c.replaceChildren(el("h3", {}, "Done"), el("p", {}, r.done.join("\n")), undo);
+  c.replaceChildren(el("h3", {}, "Done"), el("p", {}, r.done.join("\n")), el("p", { className: "hint" }, `You can undo this for ${r.undo_hours || 24} hours. After that, its undo key is thrown away for good.`), undo);
   undo.onclick = () => safe(async () => {
     const u = await call("dido_undo", { run: r.run });
     c.className = "dido no";

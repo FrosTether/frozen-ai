@@ -46,6 +46,7 @@ and **Say no**. After a run, the card turns green with an **Undo** button.
 | `dido undo` | put the last run back (`dido undo RUN` for an older one) |
 | `dido log` | what ran and what was undone |
 | `dido where` | your workspace folder |
+| `dido window HOURS` | how long runs can be undone (default 24); then their keys are thrown away |
 | `dido do file.write path=notes/a.txt text="hi"` | ask for an action yourself, then approve it |
 
 `frozen dido ...` does the same thing.
@@ -76,11 +77,43 @@ and **Say no**. After a run, the card turns green with an **Undo** button.
   as you left it and tells you.
 - **All or nothing.** If one step fails, the steps before it in that run are put
   back.
-- **Private.** Waiting requests and the run log (with what Undo needs) live
-  inside your encrypted vault. The last 50 runs can be undone.
+- **Private.** Waiting requests and the run log live inside your encrypted
+  vault, and each run's undo data is sealed under its own key (see Forward
+  secrecy below). `dido log` lists the last 50 runs.
 - **Not because a note says so.** Frozen AI is told to ask only when you asked it
   to do something. If a note or a file tries to make it ask anyway, the yellow
   card still shows you exactly what it wants, and you can say no.
+
+## Forward secrecy
+
+dido is the Finux root command, so what it did should stay private even if your
+passphrase leaks one day.
+
+- **Each run gets its own key.** The undo data for a run (the old text of a file
+  it replaced, the notes it removed) is sealed with a fresh random key that has
+  nothing to do with your passphrase. The sealed record sits in its own file; only
+  the key sits in your vault.
+- **The key is thrown away.** When you undo a run, or when its undo window ends
+  (24 hours unless you change it with `dido window HOURS`), the key is deleted and
+  the sealed file is overwritten and removed. After that nobody can open it, not
+  even with your passphrase. `dido log` still lists the run as one line, marked
+  `sealed`.
+- **Old requests expire.** A request that waits more than an hour can't be
+  approved any more, so an old request can't be run by mistake later.
+- **What you saw is what runs.** The approval card carries a fingerprint of the
+  exact steps. If the request isn't the one you looked at, nothing runs.
+
+What it doesn't protect:
+
+- A run that's still inside its undo window. Someone with your passphrase *and*
+  your device during those hours could read its undo data, because Undo needs it.
+  A shorter window shortens that time.
+- A backup or copy of your vault made before the key was thrown away. Deleting a
+  key can't reach copies made earlier.
+- Your chat history and notes. Those are protected by your vault passphrase as
+  before; this is only about dido's undo records.
+- `frozen serve` over a network without TLS: the passphrase still travels in the
+  request. Keep it on this device, or behind a VPN or TLS.
 
 ## HTTP (for apps like Liberty)
 
@@ -89,7 +122,7 @@ back as `frozen.dino` (id, goal and steps). Then, with the usual
 `X-Frozen-User` and `X-Frozen-Passphrase` headers:
 
 - `POST /v1/dino/pending`, `/v1/dino/log`
-- `POST /v1/dino/run` with `{"id": "...", "dido_passphrase": "typed by the person", "only": [1, 3]}`
+- `POST /v1/dino/run` with `{"id": "...", "dido_passphrase": "typed by the person", "only": [1, 3], "hash": "the fingerprint from frozen.dino"}`
 - `POST /v1/dino/deny` with `{"id": "..."}`
 - `POST /v1/dino/undo` with `{"run": "..."}` (or `{}` for the last run)
 
