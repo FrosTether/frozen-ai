@@ -9,6 +9,7 @@ import urllib.error
 import urllib.request
 from http.server import ThreadingHTTPServer
 from pathlib import Path
+from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -19,7 +20,9 @@ from test_frozen import fake_model  # noqa: E402
 class AppTests(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
-        os.environ["FROZEN_HOME"] = self.tmp.name
+        home = patch.dict(os.environ, FROZEN_HOME=self.tmp.name)
+        home.start()
+        self.addCleanup(home.stop)
         from frozen_ai import app as A
         self.A = A
         self.model, self.model_url, self.seen = fake_model("Frozen")
@@ -30,10 +33,11 @@ class AppTests(unittest.TestCase):
 
     def tearDown(self):
         self.srv.shutdown()
+        self.srv.server_close()
         self.model.shutdown()
+        self.model.server_close()
         self.app.stop()
         self.tmp.cleanup()
-        os.environ.pop("FROZEN_HOME", None)
 
     def call(self, name, args=None, origin=None):
         req = urllib.request.Request(self.base + "/app/" + name, data=json.dumps(args or {}).encode(),
@@ -94,6 +98,75 @@ class AppTests(unittest.TestCase):
         self.assertIn("passphrase", r["error"])
         code, r = self.call("unlock", {"user": "jacob", "pass": "correct horse"})
         self.assertEqual(r["unlocked"], "jacob")
+
+    def test_prompt_freeze_precedes_learning_and_model_call(self):
+        from frozen_ai import seal, wave
+        self.call("unlock", {"user": "test", "pass": "test vault"})
+        prompt = "remember: fresh snow ❄"
+        args = {"prompt": prompt, "freeze": True, "tone_pass": "test tones"}
+        folder = self.app.home / "prompt-waves"
+
+        def during_hold(seconds):
+            self.assertEqual(seconds, 7.5)
+            self.assertFalse(self.seen)
+            self.assertFalse(self.app.vault.facts)
+            self.assertFalse(list(folder.glob("*.wav")))
+
+        with patch("frozen_ai.freeze.time") as clock:
+            clock.monotonic.side_effect = [100, 100.5]
+            clock.sleep.side_effect = during_hold
+            _, lines = self.call("chat", args)
+            clock.sleep.assert_called_once()
+        self.assertTrue(lines[-1]["done"], lines)
+        saved = Path(lines[-1]["prompt_wav"])
+        self.assertEqual(list(folder.iterdir()), [saved])
+        self.assertEqual(saved.suffix, ".wav")
+        if os.name == "posix":
+            self.assertEqual(saved.stat().st_mode & 0o777, 0o600)
+        pcm, rate = wave.read_wav(saved)
+        blob = wave.decode_bytes(pcm, wave.config_for_rate(rate))
+        self.assertEqual(seal.open_sealed(blob, passphrase="test tones"), [prompt])
+        self.assertEqual(self.seen[0]["messages"][-1]["content"], prompt)
+        self.assertNotIn("test tones", json.dumps(self.seen))
+        self.assertEqual(lines[-1]["learned"], "fresh snow ❄")
+
+    def test_failed_freeze_never_dispatches_or_teaches(self):
+        self.call("unlock", {"user": "test", "pass": "test vault"})
+        args = {"prompt": "remember: hello", "freeze": True, "tone_pass": "test tones"}
+        with patch("frozen_ai.freeze.time.sleep"), patch("frozen_ai.freeze.wave.decode_bytes", return_value=b"wrong"):
+            _, lines = self.call("chat", args)
+        self.assertIn("verification failed", lines[-1]["error"])
+        with patch("frozen_ai.freeze.wave.write_wav", side_effect=OSError("disk full")):
+            _, lines = self.call("chat", args)
+        self.assertIn("disk full", lines[-1]["error"])
+        self.assertFalse(list((self.app.home / "prompt-waves").iterdir()))
+        for change in ({"tone_pass": ""}, {"prompt": "❄" * 342}):
+            _, lines = self.call("chat", {**args, **change})
+            self.assertIn("not sent", lines[-1]["error"])
+        self.assertFalse(self.seen)
+        self.assertFalse(self.app.vault.facts)
+
+    def test_vault_lock_during_hold_stops_dispatch(self):
+        self.call("unlock", {"user": "test", "pass": "test vault"})
+        with patch("frozen_ai.freeze.time.sleep", side_effect=lambda _: self.app.lock_vault()):
+            _, lines = self.call("chat", {"prompt": "hi", "freeze": True, "tone_pass": "test tones"})
+        self.assertIn("not sent", lines[-1]["error"])
+        self.assertFalse(self.seen)
+
+    def test_cli_freeze_cancellation_and_reply_waves(self):
+        from frozen_ai.cli import main
+        folder = self.app.home / "waves"
+        args = ["--user", "cli", "chat", "--local", self.model_url, "--prefer", "local",
+                "--freeze-prompt", "--wave-dir", str(folder), "--wave", "data"]
+        with patch.dict(os.environ, FROZEN_PASS="test vault", FROZEN_WAVE_PASS="test tones"), \
+                patch("builtins.input", side_effect=["cancel me", "hi", "again", EOFError]), \
+                patch("frozen_ai.freeze.time.sleep", side_effect=[KeyboardInterrupt, None, None]), \
+                patch("builtins.print"):
+            main(args)
+        self.assertEqual([req["messages"][-1]["content"] for req in self.seen], ["hi", "again"])
+        self.assertEqual(len(list(folder.glob("prompt-*.wav"))), 2)
+        self.assertEqual(len(list(folder.glob("reply-*.wav"))), 2)
+        self.assertFalse(list(folder.glob("*.part")))
 
     def test_other_web_pages_cannot_call(self):
         code, r = self.call("status", origin="https://evil.example")

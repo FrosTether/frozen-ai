@@ -43,6 +43,7 @@ from . import tiers
 from . import wave as W
 from .backend import Backend, BackendError
 from .engine import Engine
+from .freeze import freeze_prompt
 from .integrity import pin, verify
 from .router import Router
 from .vault import Vault, VaultError, WrongPassphrase, frozen_home, vault_path
@@ -310,12 +311,21 @@ class App:
             raise VaultError("Unlock your vault first.")
         return self.vault
 
-    def chat(self, prompt: str, on_token) -> dict:
+    def chat(self, prompt: str, on_token, *, freeze=False, tone_pass="") -> dict:
         v = self._need_vault()
         eng = Engine(v, self.router())
+        result = {}
+        if freeze:
+            try:
+                saved = freeze_prompt(prompt, tone_pass, self.home / "prompt-waves")
+            except Exception as e:
+                raise ValueError(f"Prompt not sent. Could not freeze WAV: {friendly(e)}") from e
+            if self.vault is not v or self.quit_event.is_set():
+                raise VaultError("Vault changed or closed during the hold. WAV saved, prompt not sent.")
+            result["prompt_wav"] = str(saved)
         rep = eng.ask(prompt, on_token=on_token, max_tokens=700)
         self.last_tokens = rep.tokens
-        return {"route": rep.route, "learned": rep.learned, "forgot": rep.forgot}
+        return {**result, "route": rep.route, "learned": rep.learned, "forgot": rep.forgot}
 
     def facts(self) -> dict:
         return {"facts": [{"id": f["id"], "text": f["text"]} for f in self._need_vault().facts]}
@@ -477,7 +487,8 @@ def make_handler(app: App):
                 self.wfile.write((json.dumps(obj) + "\n").encode())
                 self.wfile.flush()
             try:
-                done = app.chat(args.get("prompt", ""), on_token=lambda t: line({"t": t}))
+                done = app.chat(args.get("prompt", ""), on_token=lambda t: line({"t": t}),
+                                freeze=args.get("freeze", False), tone_pass=args.get("tone_pass", ""))
                 line({"done": True, **done})
             except Exception as e:
                 line({"error": friendly(e)})

@@ -4,6 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Frozen AI</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='6' fill='%230033cc'/%3E%3Cpath stroke='white' stroke-width='3' d='M16 3v26M5 10l22 12M5 22l22-12'/%3E%3C/svg%3E">
 <style>
   /* Bright, large and high-contrast on purpose: easy to read on a phone or a PC. */
   :root { --ink:#000; --paper:#fff; --blue:#0033cc; --blue-soft:#e6ecff; --green:#006b2e; --red:#b00020;
@@ -45,7 +46,10 @@
   .tones button { min-height:52px; padding:8px 14px; font-size:19px; }
   audio { width:100%; margin-top:10px; }
   #composer { position:sticky; bottom:0; background:var(--paper); padding:12px 0; border-top:3px solid var(--line); }
+  @media (max-height:600px) { #composer { position:static; } }
   #composer textarea { min-height:90px; resize:vertical; }
+  #freeze { width:1em; height:1em; vertical-align:middle; accent-color:var(--blue); }
+  #freezeLabel { margin:0; font-size:19px; cursor:pointer; }
   .fact { display:flex; justify-content:space-between; align-items:center; gap:12px; border-bottom:2px solid var(--line); padding:10px 0; }
   .hidden { display:none !important; }
   code, .code { font-family: ui-monospace, Consolas, monospace; background:var(--yellow); padding:2px 8px; border-radius:8px; font-weight:700; }
@@ -103,7 +107,13 @@
       <textarea id="prompt" placeholder="Ask anything. Type 'remember: ...' to teach it about you."></textarea>
       <div class="row" style="margin-top:10px">
         <button class="primary" id="send">Send</button>
-        <span class="hint" id="routeHint"></span>
+        <label id="freezeLabel" class="hidden"><input type="checkbox" id="freeze"> Freeze to a locked WAV first (8s)</label>
+      </div>
+      <div id="freezeOptions" class="hidden">
+        <label for="freezePass">Tone passphrase (8+ characters)</label>
+        <input id="freezePass" type="password" autocomplete="new-password" aria-describedby="freezeInfo">
+        <div class="error hidden" id="freezeError" role="alert"></div>
+        <div class="hint" id="freezeInfo">Saves this prompt separately on this computer before sending. Use a different passphrase from your vault. Limit: 1,024 UTF-8 bytes.</div>
       </div>
     </div>
   </section>
@@ -261,21 +271,63 @@ $("unlockBtn").onclick = () => safe(async () => {
 $("pass").addEventListener("keydown", e => { if (e.key === "Enter") $("unlockBtn").click(); });
 
 // ---------------------------------------------------------------- chat
+$("freezeLabel").classList.toggle("hidden", !!AND);
+function freezeError(message, field) {
+  $("freezeError").textContent = message;
+  $("freezeError").classList.toggle("hidden", !message);
+  if (field) field.focus();
+}
+$("freeze").onchange = () => {
+  freezeError("");
+  $("freezeOptions").classList.toggle("hidden", !$("freeze").checked);
+  $("send").textContent = $("freeze").checked ? "Freeze & send" : "Send";
+  $("freezePass").value = "";
+  if ($("freeze").checked) $("freezePass").focus();
+};
 function addMsg(who, text) { const m = el("div", { className: "msg " + who }, text); $("msgs").append(m); m.scrollIntoView({ block: "end" }); return m; }
+function revealReply(m) {
+  if (view !== "chat" || !m.isConnected) return;
+  // scrollIntoView alone aligns the reply behind the sticky composer.
+  const bottom = Math.min(window.innerHeight, $("composer").getBoundingClientRect().top);
+  const covered = m.getBoundingClientRect().bottom - bottom;
+  if (covered > 0) window.scrollBy(0, covered + 16);
+}
 async function send() {
   const prompt = $("prompt").value.trim(); if (!prompt || busy) return;
+  const args = { prompt };
+  if (!AND && $("freeze").checked) {
+    if ([...$("freezePass").value].length < 8) return freezeError("Enter a tone passphrase of at least 8 characters.", $("freezePass"));
+    if (new TextEncoder().encode(prompt).length > 1024) return freezeError("Shorten your prompt to 1,024 UTF-8 bytes to freeze it.", $("prompt"));
+    freezeError("");
+    args.freeze = true; args.tone_pass = $("freezePass").value;
+    $("freezePass").value = "";
+  }
+  $("freeze").disabled = true;
   busy = true; $("send").disabled = true; err(""); $("prompt").value = "";
   addMsg("you", prompt);
   const m = addMsg("ai", ""); const body = el("span"); m.append(body); let text = "";
+  if (args.freeze) {
+    body.setAttribute("role", "status");
+    body.textContent = "Holding for at least 8 seconds and checking the WAV…";
+    revealReply(m);
+  }
   for (const old of document.querySelectorAll(".tones")) old.remove();   // tones are for the newest answer only
   try {
-    const fin = await call("chat", { prompt }, t => { text += t; body.textContent = text; m.scrollIntoView({ block: "end" }); });
+    const fin = await call("chat", args, t => { body.removeAttribute("role"); text += t; body.textContent = text; revealReply(m); });
+    body.textContent = text;
     const where = fin.route === "upstream" ? "answered by your PC" : "answered on this device";
     let tag = where; if (fin.learned) tag += " · remembered: " + fin.learned; if (fin.forgot) tag += ` · forgot ${fin.forgot} note(s)`;
     m.append(el("span", { className: "tag" }, tag));
+    if (fin.prompt_wav) m.append(el("span", { className: "tag" }, "Verified prompt WAV: " + fin.prompt_wav));
     m.append(toneButtons());
-  } catch (e) { body.textContent = text; err(e.message); }
-  finally { busy = false; $("send").disabled = false; $("prompt").focus(); }
+  } catch (e) {
+    body.textContent = text;
+    m.append(el("div", { className: "error", role: "alert" }, e.message));
+  } finally {
+    busy = false; $("send").disabled = false; $("freeze").disabled = false;
+    if (view === "chat") $("prompt").focus();
+    revealReply(m);
+  }
 }
 function toneButtons() {
   const box = el("div", { className: "tones row" });
@@ -339,7 +391,11 @@ $("savePc").onclick = () => safe(async () => { st = await call("set_pc", { url: 
 $("clearPc").onclick = () => safe(async () => { st = await call("set_pc", { url: "", code: "" }); fillSettings(); chip(); });
 $("lanBtn").onclick = () => safe(async () => { st = await call("set_lan", { on: !st.lan.on }); fillSettings(); });
 $("lanNew").onclick = () => safe(async () => { st = await call("new_lan_code"); fillSettings(); });
-$("lockBtn").onclick = () => safe(async () => { st = await call("lock"); $("msgs").innerHTML = ""; view = null; await refresh(); });
+$("lockBtn").onclick = () => safe(async () => {
+  st = await call("lock");
+  $("freeze").checked = false; $("freeze").onchange();
+  $("msgs").innerHTML = ""; view = null; await refresh();
+});
 $("quitBtn").onclick = () => safe(async () => { await call("quit"); document.body.innerHTML = "<main><h2>Frozen AI is closed.</h2><p>You can close this window.</p></main>"; });
 for (const b of document.querySelectorAll("nav button")) b.onclick = () => show(b.dataset.go);
 
