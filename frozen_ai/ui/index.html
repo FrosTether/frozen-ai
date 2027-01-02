@@ -48,8 +48,8 @@
   #composer { position:sticky; bottom:0; background:var(--paper); padding:12px 0; border-top:3px solid var(--line); }
   @media (max-height:600px) { #composer { position:static; } }
   #composer textarea { min-height:90px; resize:vertical; }
-  #freeze { width:1em; height:1em; vertical-align:middle; accent-color:var(--blue); }
-  #freezeLabel { margin:0; font-size:19px; cursor:pointer; }
+  #composer input[type=checkbox] { width:1em; height:1em; vertical-align:middle; accent-color:var(--blue); }
+  .check { margin:0; font-size:19px; cursor:pointer; }
   .fact { display:flex; justify-content:space-between; align-items:center; gap:12px; border-bottom:2px solid var(--line); padding:10px 0; }
   .hidden { display:none !important; }
   code, .code { font-family: ui-monospace, Consolas, monospace; background:var(--yellow); padding:2px 8px; border-radius:8px; font-weight:700; }
@@ -104,16 +104,21 @@
   <section id="chat" class="hidden">
     <div id="msgs"></div>
     <div id="composer">
-      <textarea id="prompt" placeholder="Ask anything. Type 'remember: ...' to teach it about you."></textarea>
+      <textarea id="prompt" autocomplete="off" placeholder="Ask anything. Type 'remember: ...' to teach it about you."></textarea>
       <div class="row" style="margin-top:10px">
         <button class="primary" id="send">Send</button>
-        <label id="freezeLabel" class="hidden"><input type="checkbox" id="freeze"> Freeze to a locked WAV first (8s)</label>
+        <label id="privateLabel" class="check hidden"><input type="checkbox" id="private"> Private: don't save this chat</label>
+        <label id="freezeLabel" class="check hidden"><input type="checkbox" id="freeze"> Freeze to a locked file first (8s)</label>
       </div>
       <div id="freezeOptions" class="hidden">
-        <label for="freezePass">Tone passphrase (8+ characters)</label>
+        <label for="freezePass">Tone passphrase (16+ characters)</label>
         <input id="freezePass" type="password" autocomplete="new-password" aria-describedby="freezeInfo">
+        <div class="row" style="margin-top:10px">
+          <button id="freezeMake">Make a strong one</button><button id="freezeShow">Show</button>
+          <label class="check" id="opusLabel"><input type="checkbox" id="opus"> Smaller Opus file</label>
+        </div>
         <div class="error hidden" id="freezeError" role="alert"></div>
-        <div class="hint" id="freezeInfo">Saves this prompt separately on this computer before sending. Use a different passphrase from your vault. Limit: 1,024 UTF-8 bytes.</div>
+        <div class="hint" id="freezeInfo">Saves an extra locked copy of this prompt on this computer. Write the passphrase down: it isn't stored, and nobody can open the file without it. Limit: 1,024 UTF-8 bytes.</div>
       </div>
     </div>
   </section>
@@ -129,8 +134,8 @@
   <!-- 5. Read tones -->
   <section id="tones" class="hidden">
     <h2>Read a tone file</h2>
-    <p class="hint">Pick a sound file that Frozen AI made (a .wav). If it was locked, type its tone passphrase.</p>
-    <input id="wavFile" type="file" accept="audio/wav,audio/x-wav,.wav">
+    <p class="hint">Pick a sound file that Frozen AI made (.wav or .opus). If it was locked, type its tone passphrase.</p>
+    <input id="wavFile" type="file" accept="audio/wav,audio/x-wav,.wav,.opus">
     <label for="decodePass">Tone passphrase (only for locked tones)</label>
     <input id="decodePass" type="password">
     <div class="row" style="margin-top:12px"><button class="primary" id="decodeBtn">Read it</button></div>
@@ -271,7 +276,7 @@ $("unlockBtn").onclick = () => safe(async () => {
 $("pass").addEventListener("keydown", e => { if (e.key === "Enter") $("unlockBtn").click(); });
 
 // ---------------------------------------------------------------- chat
-$("freezeLabel").classList.toggle("hidden", !!AND);
+for (const id of ["freezeLabel", "privateLabel"]) $(id).classList.toggle("hidden", !!AND);
 function freezeError(message, field) {
   $("freezeError").textContent = message;
   $("freezeError").classList.toggle("hidden", !message);
@@ -281,9 +286,18 @@ $("freeze").onchange = () => {
   freezeError("");
   $("freezeOptions").classList.toggle("hidden", !$("freeze").checked);
   $("send").textContent = $("freeze").checked ? "Freeze & send" : "Send";
-  $("freezePass").value = "";
+  $("freezePass").value = ""; showFreezePass(false);
+  $("opusLabel").classList.toggle("hidden", !(st && st.opus));
   if ($("freeze").checked) $("freezePass").focus();
 };
+function showFreezePass(on) { $("freezePass").type = on ? "text" : "password"; $("freezeShow").textContent = on ? "Hide" : "Show"; }
+$("freezeShow").onclick = () => showFreezePass($("freezePass").type === "password");
+$("freezeMake").onclick = () => safe(async () => { $("freezePass").value = (await call("new_tone_pass")).pass; showFreezePass(true); freezeError(""); });
+function setPrivate(on) {
+  $("private").checked = on; $("freeze").disabled = on;
+  if (on && $("freeze").checked) { $("freeze").checked = false; $("freeze").onchange(); }
+}
+$("private").onchange = () => safe(async () => { setPrivate($("private").checked); if (!$("private").checked) await call("end_private"); });
 function addMsg(who, text) { const m = el("div", { className: "msg " + who }, text); $("msgs").append(m); m.scrollIntoView({ block: "end" }); return m; }
 function revealReply(m) {
   if (view !== "chat" || !m.isConnected) return;
@@ -295,20 +309,23 @@ function revealReply(m) {
 async function send() {
   const prompt = $("prompt").value.trim(); if (!prompt || busy) return;
   const args = { prompt };
+  if (!AND && $("private").checked) args.private = true;
   if (!AND && $("freeze").checked) {
-    if ([...$("freezePass").value].length < 8) return freezeError("Enter a tone passphrase of at least 8 characters.", $("freezePass"));
+    const chars = [...$("freezePass").value];
+    if (chars.length < 16 || new Set(chars).size < 8) return freezeError("Enter a tone passphrase of at least 16 characters, with at least 8 different ones.", $("freezePass"));
     if (new TextEncoder().encode(prompt).length > 1024) return freezeError("Shorten your prompt to 1,024 UTF-8 bytes to freeze it.", $("prompt"));
     freezeError("");
     args.freeze = true; args.tone_pass = $("freezePass").value;
-    $("freezePass").value = "";
+    if (st.opus && $("opus").checked) args.format = "opus";
+    showFreezePass(false);
   }
-  $("freeze").disabled = true;
+  $("freeze").disabled = $("private").disabled = true;
   busy = true; $("send").disabled = true; err(""); $("prompt").value = "";
   addMsg("you", prompt);
   const m = addMsg("ai", ""); const body = el("span"); m.append(body); let text = "";
   if (args.freeze) {
     body.setAttribute("role", "status");
-    body.textContent = "Holding for at least 8 seconds and checking the WAV…";
+    body.textContent = "Holding for at least 8 seconds and checking the file…";
     revealReply(m);
   }
   for (const old of document.querySelectorAll(".tones")) old.remove();   // tones are for the newest answer only
@@ -316,15 +333,15 @@ async function send() {
     const fin = await call("chat", args, t => { body.removeAttribute("role"); text += t; body.textContent = text; revealReply(m); });
     body.textContent = text;
     const where = fin.route === "upstream" ? "answered by your PC" : "answered on this device";
-    let tag = where; if (fin.learned) tag += " · remembered: " + fin.learned; if (fin.forgot) tag += ` · forgot ${fin.forgot} note(s)`;
+    let tag = where; if (fin.private) tag += " · private, not saved"; if (fin.learned) tag += " · remembered: " + fin.learned; if (fin.forgot) tag += ` · forgot ${fin.forgot} note(s)`;
     m.append(el("span", { className: "tag" }, tag));
-    if (fin.prompt_wav) m.append(el("span", { className: "tag" }, "Verified prompt WAV: " + fin.prompt_wav));
+    if (fin.prompt_file) m.append(el("span", { className: "tag" }, "Verified locked prompt: " + fin.prompt_file));
     m.append(toneButtons());
   } catch (e) {
     body.textContent = text;
     m.append(el("div", { className: "error", role: "alert" }, e.message));
   } finally {
-    busy = false; $("send").disabled = false; $("freeze").disabled = false;
+    busy = false; $("send").disabled = $("private").disabled = false; $("freeze").disabled = $("private").checked;
     if (view === "chat") $("prompt").focus();
     revealReply(m);
   }
@@ -335,7 +352,7 @@ function toneButtons() {
   const passIn = el("input", { type: "password", className: "hidden", placeholder: "Tone passphrase for locked tones", style: "width:100%" });
   const play = (mode, label) => { const b = el("button", {}, label); b.onclick = () => safe(async () => {
     const pass = passIn.value;
-    if (mode === "locked" && passIn.classList.contains("hidden")) { passIn.classList.remove("hidden"); passIn.focus(); throw new Error("Type a tone passphrase (8 or more characters) in the box, then press Locked tones again. The other device needs the same one."); }
+    if (mode === "locked" && passIn.classList.contains("hidden")) { passIn.classList.remove("hidden"); passIn.focus(); throw new Error("Type a tone passphrase (16 or more characters) in the box, then press Locked tones again. The other device needs the same one."); }
     const r = await call("wave", { mode, pass });
     out.innerHTML = "";
     const src = "data:audio/wav;base64," + r.wav_b64;
@@ -393,7 +410,7 @@ $("lanBtn").onclick = () => safe(async () => { st = await call("set_lan", { on: 
 $("lanNew").onclick = () => safe(async () => { st = await call("new_lan_code"); fillSettings(); });
 $("lockBtn").onclick = () => safe(async () => {
   st = await call("lock");
-  $("freeze").checked = false; $("freeze").onchange();
+  setPrivate(false); $("freeze").checked = false; $("freeze").onchange();
   $("msgs").innerHTML = ""; view = null; await refresh();
 });
 $("quitBtn").onclick = () => safe(async () => { await call("quit"); document.body.innerHTML = "<main><h2>Frozen AI is closed.</h2><p>You can close this window.</p></main>"; });

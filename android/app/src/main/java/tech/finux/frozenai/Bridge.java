@@ -145,7 +145,8 @@ public final class Bridge {
         float[] pcm;
         if ("music".equals(mode)) pcm = Wave.musicTokens(lastTokens);
         else if ("locked".equals(mode)) {
-            if (pass.length() < 8) throw new Exception("Use a tone passphrase of at least 8 characters.");
+            if (pass.length() < 16 || pass.chars().distinct().count() < 8)
+                throw new Exception("Use a tone passphrase of at least 16 characters, with at least 8 different ones.");
             pcm = Wave.encodeBytes(Seal.sealWithPassphrase(lastTokens, pass), Wave.DEFAULT);
         } else pcm = Wave.encodeTokens(lastTokens, Wave.DEFAULT);
         return new JSONObject().put("wav_b64", Base64.getEncoder().encodeToString(Wave.wavBytes(pcm, Wave.RATE)))

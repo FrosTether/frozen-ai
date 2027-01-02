@@ -34,7 +34,9 @@ if [ ! -x "$VENV/bin/python" ]; then
 fi
 PY="$VENV/bin/python"
 "$PY" -m pip install --quiet --upgrade pip >/dev/null 2>&1 || true
-"$PY" -m pip install --quiet -e .
+if [ "$TERMUX" = 1 ] || ! "$PY" -m pip install --quiet --only-binary numpy,soundfile,cffi -e ".[opus]" 2>/dev/null; then
+  "$PY" -m pip install --quiet -e .   # everything except Opus sound files
+fi
 
 TIER="${TIER:-$("$PY" -c 'from frozen_ai.tiers import recommend; print(recommend())')}"
 echo "== Tier: $TIER"

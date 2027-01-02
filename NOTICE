@@ -3,3 +3,7 @@ Copyright 2026 Jacob T. Frost (FrosTether) and Finux contributors
 
 Base model weights are not included. They are Qwen models by Alibaba Cloud,
 licensed under Apache 2.0 and downloaded separately from Hugging Face.
+
+The Windows app includes libsndfile (LGPL 2.1 or later), python-soundfile and
+NumPy (both BSD 3-Clause), used to read and write Opus files. libsndfile is a
+separate, replaceable DLL; its license is next to it in _soundfile_data.

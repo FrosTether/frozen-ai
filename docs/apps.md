@@ -9,7 +9,7 @@ Both apps show the same bright, large-print screen and work the same way:
    makes a new vault. Nobody can reset a forgotten passphrase.
 3. **Chat.** Type `remember: ...` to teach it about you; "My notes" lists and removes
    what it knows. Under each answer: **Play as tones**, **Locked tones** (encrypted
-   with a tone passphrase first) and **Play as music**. "Read tones" turns a tone file
+   with a tone passphrase of 16+ characters first) and **Play as music**. "Read tones" turns a tone file
    back into text.
 
 Your vault stays on the device that made it. It uses the same file format as the

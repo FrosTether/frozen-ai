@@ -88,12 +88,25 @@ class SealTests(unittest.TestCase):
 
     def test_passphrase_tones(self):
         from frozen_ai import seal as S
-        blob = S.seal_with_passphrase(self.TOKS, "tone-pass", n_log2=12)
+        blob = S.seal_with_passphrase(self.TOKS, "tone-pass-for-tests", n_log2=12)
         self.assertNotIn(b"Secret", blob)
         back = W.decode_bytes(W.encode_bytes(blob))
-        self.assertEqual(S.open_sealed(back, passphrase="tone-pass"), self.TOKS)
+        self.assertEqual(S.open_sealed(back, passphrase="tone-pass-for-tests"), self.TOKS)
         with self.assertRaises(S.SealError):
             S.open_sealed(back, passphrase="wrong")
+
+    def test_new_passphrase_rule_keeps_old_files_readable(self):
+        from unittest.mock import patch
+        from frozen_ai import seal as S
+        for weak in ("short pass", "a" * 40, "abcabcabcabcabcabc"):
+            with self.assertRaises(S.SealError):
+                S.seal_with_passphrase(self.TOKS, weak, n_log2=12)
+        with patch.object(S, "check_new_passphrase"):
+            old = S.seal_with_passphrase(self.TOKS, "old pass", n_log2=12)
+        self.assertEqual(S.open_sealed(old, passphrase="old pass"), self.TOKS)
+        made = S.new_passphrase()
+        S.check_new_passphrase(made)
+        self.assertNotEqual(made, S.new_passphrase())
 
     def test_pq_pairing_and_channel_tones(self):
         from frozen_ai import seal as S

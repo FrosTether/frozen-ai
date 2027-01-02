@@ -73,14 +73,19 @@ def cmd_forget(a):
 def cmd_chat(a):
     from .engine import Engine
     from .freeze import freeze_prompt
+    if a.private and (a.freeze_prompt or a.wave):
+        sys.exit("--private saves nothing, so it can't be used with --freeze-prompt or --wave")
+    if a.freeze_prompt and a.freeze_format == "opus" and not W.has_opus():
+        sys.exit("Opus files need one more part: pip install soundfile")
     v = Vault.open_or_create(_user(a), _pass())
     eng = Engine(v, _router(a))
     if a.freeze_prompt:
-        print("Freeze prompts: use a separate tone passphrase to protect the saved WAVs.")
+        print("Freeze prompts: use a separate tone passphrase to protect the saved files.")
         tone_pass = _wave_pass(confirm=True)
-        if len(tone_pass) < 8:
-            sys.exit("Use a tone passphrase of at least 8 characters.")
     print("Frozen AI. Type 'remember: ...' to teach it, 'forget: ...' to remove a note, Ctrl-D to quit.")
+    if a.private:
+        print("Private chat: nothing is saved, and 'remember:' and 'forget:' are off.")
+    turns = [] if a.private else None
     n = 0
     while True:
         try:
@@ -93,7 +98,7 @@ def cmd_chat(a):
         if a.freeze_prompt:
             print("Freezing prompt for at least 8 seconds. Ctrl-C cancels this send.", flush=True)
             try:
-                saved = freeze_prompt(prompt, tone_pass, Path(a.wave_dir))
+                saved = freeze_prompt(prompt, tone_pass, Path(a.wave_dir), a.freeze_format)
             except KeyboardInterrupt:
                 print("\nCancelled. Prompt not sent.")
                 continue
@@ -103,11 +108,12 @@ def cmd_chat(a):
             print(f"Verified locked prompt: {saved}")
         print("ai > ", end="", flush=True)
         try:
-            rep = eng.ask(prompt, on_token=lambda t: print(t, end="", flush=True), max_tokens=a.max_tokens)
+            rep = eng.ask(prompt, on_token=lambda t: print(t, end="", flush=True),
+                          private=turns, max_tokens=a.max_tokens)
         except BackendError as e:
             print(f"\n[{e}]")
             continue
-        tag = f"  [{rep.route}"
+        tag = f"  [{rep.route}" + (", not saved" if a.private else "")
         if rep.learned:
             tag += f", learned: {rep.learned}"
         if rep.forgot:
@@ -166,12 +172,18 @@ def cmd_serve(a):
 
 
 def _wave_pass(confirm: bool = False) -> str:
+    """`confirm` means a new file is being locked, so the stronger rule applies."""
+    from . import seal as S
     pw = os.environ.get("FROZEN_WAVE_PASS")
-    if pw:
-        return pw
-    pw = getpass.getpass("Tone passphrase (share it with the other device): ")
-    if confirm and getpass.getpass("Again: ") != pw:
-        sys.exit("passphrases did not match")
+    if not pw:
+        pw = getpass.getpass("Tone passphrase (leave blank to make a strong one): " if confirm else "Tone passphrase: ")
+        if confirm and not pw:
+            pw = S.new_passphrase()
+            print(f"Tone passphrase: {pw}\nSave it now. It isn't stored, and the file can't be opened without it.")
+        elif confirm and getpass.getpass("Again: ") != pw:
+            sys.exit("passphrases did not match")
+    if confirm:
+        S.check_new_passphrase(pw)
     return pw
 
 
@@ -203,7 +215,7 @@ def cmd_wave(a):
         kind = "sealed" if (a.seal_channel or a.seal_pass) else a.mode
         print(f"wrote {a.out} ({len(pcm) / cfg.rate:.1f} s, {len(toks)} tokens, {kind})")
         return
-    pcm, rate = W.read_wav(a.file)
+    pcm, rate = W.read_audio(a.file)
     rcfg = W.config_for_rate(rate, a.fast)
     chunks = W.decode_chunks(pcm, rcfg)
     blob = b"".join(chunks)
@@ -490,7 +502,10 @@ def main(argv=None):
         if name == "chat":
             s.add_argument("--max-tokens", type=int, default=512)
             s.add_argument("--freeze-prompt", action="store_true",
-                           help="hold each prompt at least 8 seconds and verify a locked WAV before sending")
+                           help="hold each prompt at least 8 seconds and verify a locked file before sending")
+            s.add_argument("--freeze-format", choices=["wav", "opus"], default="wav", help="opus is about 14 times smaller")
+            s.add_argument("--private", action="store_true",
+                           help="save nothing from this chat: no history, notes or prompt files")
             s.add_argument("--wave", choices=["data", "music", "sealed"])
             s.add_argument("--channel", help="paired channel for --wave sealed")
             s.add_argument("--wave-dir", default="frozen-waves")
@@ -502,9 +517,9 @@ def main(argv=None):
             s.add_argument("--model-name", help="backend model name; required with --worker")
         s.set_defaults(fn=fn)
 
-    s = sub.add_parser("wave", help="turn text into tones or decode a WAV")
+    s = sub.add_parser("wave", help="turn text into tones or decode a sound file")
     s.add_argument("action", choices=["encode", "decode"])
-    s.add_argument("file", nargs="?", help="WAV to decode")
+    s.add_argument("file", nargs="?", help="WAV or Opus file to decode")
     s.add_argument("--text", nargs="*")
     s.add_argument("--out", default="frozen.wav")
     s.add_argument("--mode", choices=["data", "music"], default="data")

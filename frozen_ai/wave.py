@@ -21,10 +21,12 @@ one token at a time and we render that token as sound afterwards.
 from __future__ import annotations
 
 import hashlib
+import io
 import math
 import struct
 import wave as _wavemod
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Iterable
 
 try:  # optional speed-up
@@ -248,7 +250,6 @@ def write_wav(path, pcm: list[float], rate: int = 16000) -> None:
 
 
 def wav_bytes(pcm: list[float], rate: int = 16000) -> bytes:
-    import io
     bio = io.BytesIO()
     write_wav(bio, pcm, rate)
     return bio.getvalue()
@@ -264,6 +265,43 @@ def read_wav(path) -> tuple[list[float], int]:
     if ch > 1:  # mix to mono
         vals = [sum(vals[i:i + ch]) / ch for i in range(0, len(vals), ch)]
     return [v / 32768.0 for v in vals], rate
+
+
+# ---------------------------------------------------------------- Opus files (optional)
+def _soundfile():
+    try:
+        import soundfile
+    except (ImportError, OSError):  # OSError: the package is there but its library isn't
+        raise ValueError("Opus files need one more part: pip install soundfile") from None
+    return soundfile
+
+
+def has_opus() -> bool:
+    try:
+        return "OPUS" in _soundfile().available_subtypes("OGG")
+    except ValueError:
+        return False
+
+
+def opus_bytes(pcm: list[float], rate: int = 16000) -> bytes:
+    """Opus is lossy: the tones survive, but callers must decode to be sure."""
+    sf = _soundfile()
+    bio = io.BytesIO()
+    sf.write(bio, _np.asarray(pcm), rate, format="OGG", subtype="OPUS", compression_level=0.97)
+    return bio.getvalue()
+
+
+def read_audio(src) -> tuple[list[float], int]:
+    """Read a WAV or Opus file, told apart by content rather than name."""
+    data = src.read() if hasattr(src, "read") else Path(src).read_bytes()
+    if data[:4] != b"OggS":
+        return read_wav(io.BytesIO(data))
+    sf = _soundfile()
+    try:
+        x, rate = sf.read(io.BytesIO(data), always_2d=True)
+    except sf.SoundFileError as e:
+        raise ValueError(f"could not read that Opus file: {e}") from None
+    return x.mean(axis=1).tolist(), rate
 
 
 def config_for_rate(rate: int, fast: bool = False) -> WaveConfig:

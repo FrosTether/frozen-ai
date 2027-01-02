@@ -14,6 +14,7 @@ from unittest.mock import patch
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
+from frozen_ai import wave as W  # noqa: E402
 from test_frozen import fake_model  # noqa: E402
 
 
@@ -82,10 +83,10 @@ class AppTests(unittest.TestCase):
         code, w = self.call("wave", {"mode": "data"})
         code, d = self.call("decode", {"wav_b64": w["wav_b64"]})
         self.assertEqual(d, {"text": text, "locked": False})
-        code, w = self.call("wave", {"mode": "locked", "pass": "tone pass 123"})
+        code, w = self.call("wave", {"mode": "locked", "pass": "tone pass 123 snow"})
         code, bad = self.call("decode", {"wav_b64": w["wav_b64"], "pass": "wrong pass 1"})
         self.assertEqual(code, 400)
-        code, d = self.call("decode", {"wav_b64": w["wav_b64"], "pass": "tone pass 123"})
+        code, d = self.call("decode", {"wav_b64": w["wav_b64"], "pass": "tone pass 123 snow"})
         self.assertEqual(d, {"text": text, "locked": True})
 
         code, f = self.call("forget", {"text": "pancakes"})
@@ -103,7 +104,7 @@ class AppTests(unittest.TestCase):
         from frozen_ai import seal, wave
         self.call("unlock", {"user": "test", "pass": "test vault"})
         prompt = "remember: fresh snow ❄"
-        args = {"prompt": prompt, "freeze": True, "tone_pass": "test tones"}
+        args = {"prompt": prompt, "freeze": True, "tone_pass": "test tones and snow"}
         folder = self.app.home / "prompt-waves"
 
         def during_hold(seconds):
@@ -118,29 +119,29 @@ class AppTests(unittest.TestCase):
             _, lines = self.call("chat", args)
             clock.sleep.assert_called_once()
         self.assertTrue(lines[-1]["done"], lines)
-        saved = Path(lines[-1]["prompt_wav"])
+        saved = Path(lines[-1]["prompt_file"])
         self.assertEqual(list(folder.iterdir()), [saved])
         self.assertEqual(saved.suffix, ".wav")
         if os.name == "posix":
             self.assertEqual(saved.stat().st_mode & 0o777, 0o600)
         pcm, rate = wave.read_wav(saved)
         blob = wave.decode_bytes(pcm, wave.config_for_rate(rate))
-        self.assertEqual(seal.open_sealed(blob, passphrase="test tones"), [prompt])
+        self.assertEqual(seal.open_sealed(blob, passphrase="test tones and snow"), [prompt])
         self.assertEqual(self.seen[0]["messages"][-1]["content"], prompt)
-        self.assertNotIn("test tones", json.dumps(self.seen))
+        self.assertNotIn("test tones and snow", json.dumps(self.seen))
         self.assertEqual(lines[-1]["learned"], "fresh snow ❄")
 
     def test_failed_freeze_never_dispatches_or_teaches(self):
         self.call("unlock", {"user": "test", "pass": "test vault"})
-        args = {"prompt": "remember: hello", "freeze": True, "tone_pass": "test tones"}
+        args = {"prompt": "remember: hello", "freeze": True, "tone_pass": "test tones and snow"}
         with patch("frozen_ai.freeze.time.sleep"), patch("frozen_ai.freeze.wave.decode_bytes", return_value=b"wrong"):
             _, lines = self.call("chat", args)
         self.assertIn("verification failed", lines[-1]["error"])
-        with patch("frozen_ai.freeze.wave.write_wav", side_effect=OSError("disk full")):
+        with patch("frozen_ai.freeze.os.fsync", side_effect=OSError("disk full")):
             _, lines = self.call("chat", args)
         self.assertIn("disk full", lines[-1]["error"])
         self.assertFalse(list((self.app.home / "prompt-waves").iterdir()))
-        for change in ({"tone_pass": ""}, {"prompt": "❄" * 342}):
+        for change in ({"tone_pass": ""}, {"tone_pass": "tooshort"}, {"format": "mp3"}, {"prompt": "❄" * 342}):
             _, lines = self.call("chat", {**args, **change})
             self.assertIn("not sent", lines[-1]["error"])
         self.assertFalse(self.seen)
@@ -149,8 +150,84 @@ class AppTests(unittest.TestCase):
     def test_vault_lock_during_hold_stops_dispatch(self):
         self.call("unlock", {"user": "test", "pass": "test vault"})
         with patch("frozen_ai.freeze.time.sleep", side_effect=lambda _: self.app.lock_vault()):
-            _, lines = self.call("chat", {"prompt": "hi", "freeze": True, "tone_pass": "test tones"})
+            _, lines = self.call("chat", {"prompt": "hi", "freeze": True, "tone_pass": "test tones and snow"})
         self.assertIn("not sent", lines[-1]["error"])
+        self.assertFalse(self.seen)
+
+    def test_private_chat_follows_up_but_saves_nothing(self):
+        self.call("unlock", {"user": "test", "pass": "test vault"})
+        self.call("teach", {"text": "I like snow"})
+        self.call("chat", {"prompt": "ordinary question"})
+        home = self.app.home
+
+        def on_disk():
+            return {p.relative_to(home): p.read_bytes() for p in home.rglob("*") if p.is_file()}
+
+        before, vault = on_disk(), json.dumps(self.app.vault.data)
+        _, lines = self.call("chat", {"prompt": "remember: secret one", "private": True})
+        self.assertTrue(lines[-1]["private"])
+        self.assertIsNone(lines[-1]["learned"])
+        self.call("chat", {"prompt": "forget: snow", "private": True})
+        sent = [m["content"] for m in self.seen[-1]["messages"]]
+        self.assertIn("I like snow", sent[0])
+        self.assertIn("remember: secret one", sent)
+        self.assertNotIn("ordinary question", sent[1:])
+        _, lines = self.call("chat", {"prompt": "hi", "private": True, "freeze": True, "tone_pass": "test tones and snow"})
+        self.assertIn("error", lines[-1])
+        self.assertEqual(on_disk(), before)
+        self.assertEqual(json.dumps(self.app.vault.data), vault)
+
+        self.call("end_private")
+        self.call("chat", {"prompt": "fresh", "private": True})
+        self.assertNotIn("secret one", json.dumps(self.seen[-1]))
+        self.call("chat", {"prompt": "ordinary again"})
+        self.assertNotIn("fresh", json.dumps(self.seen[-1]))
+        self.assertFalse(self.app.private_turns)
+        self.call("chat", {"prompt": "last one", "private": True})
+        self.call("lock")
+        self.assertFalse(self.app.private_turns)
+
+    def test_cli_private_chat_saves_nothing(self):
+        from frozen_ai.cli import main
+        from frozen_ai.vault import Vault
+        args = ["--user", "cli", "chat", "--local", self.model_url, "--prefer", "local", "--private"]
+        with patch.dict(os.environ, FROZEN_PASS="test vault"), patch("builtins.print"), \
+                patch("builtins.input", side_effect=["remember: secret", "and then?", EOFError]):
+            main(args)
+            for extra in (["--freeze-prompt"], ["--wave", "data"]):
+                with self.assertRaises(SystemExit):
+                    main(args + extra)
+        self.assertIn("remember: secret", [m["content"] for m in self.seen[-1]["messages"]])
+        v = Vault.open("cli", "test vault")
+        self.assertEqual((v.facts, v.data["history"]), ([], []))
+
+    @unittest.skipUnless(W.has_opus(), "soundfile isn't installed")
+    def test_opus_prompt_opens_in_app_and_cli(self):
+        import base64
+        import contextlib
+        import io
+        from frozen_ai.cli import main
+        self.call("unlock", {"user": "test", "pass": "test vault"})
+        pw, prompt = "test tones and snow", "❄ " + "x" * 1020
+        with patch("frozen_ai.freeze.time.sleep"):
+            _, lines = self.call("chat", {"prompt": prompt, "freeze": True, "tone_pass": pw, "format": "opus"})
+        self.assertTrue(lines[-1].get("done"), lines)
+        saved = Path(lines[-1]["prompt_file"])
+        self.assertEqual(saved.suffix, ".opus")
+        self.assertLess(saved.stat().st_size, 250_000)   # the WAV is 2.7 MB
+        _, d = self.call("decode", {"wav_b64": base64.b64encode(saved.read_bytes()).decode(), "pass": pw})
+        self.assertEqual(d, {"text": prompt, "locked": True})
+        out = io.StringIO()
+        with patch.dict(os.environ, FROZEN_WAVE_PASS=pw), contextlib.redirect_stdout(out):
+            main(["wave", "decode", str(saved)])
+        self.assertEqual(out.getvalue().strip(), prompt)
+
+    def test_missing_opus_support_blocks_the_send(self):
+        self.call("unlock", {"user": "test", "pass": "test vault"})
+        with patch.dict(sys.modules, soundfile=None):
+            self.assertFalse(W.has_opus())
+            _, lines = self.call("chat", {"prompt": "hi", "freeze": True, "tone_pass": "test tones and snow", "format": "opus"})
+        self.assertIn("soundfile", lines[-1]["error"])
         self.assertFalse(self.seen)
 
     def test_cli_freeze_cancellation_and_reply_waves(self):
@@ -158,7 +235,7 @@ class AppTests(unittest.TestCase):
         folder = self.app.home / "waves"
         args = ["--user", "cli", "chat", "--local", self.model_url, "--prefer", "local",
                 "--freeze-prompt", "--wave-dir", str(folder), "--wave", "data"]
-        with patch.dict(os.environ, FROZEN_PASS="test vault", FROZEN_WAVE_PASS="test tones"), \
+        with patch.dict(os.environ, FROZEN_PASS="test vault", FROZEN_WAVE_PASS="test tones and snow"), \
                 patch("builtins.input", side_effect=["cancel me", "hi", "again", EOFError]), \
                 patch("frozen_ai.freeze.time.sleep", side_effect=[KeyboardInterrupt, None, None]), \
                 patch("builtins.print"):

@@ -123,6 +123,8 @@ class App:
         self.vault: Vault | None = None
         self.engine: Engine | None = None
         self.last_tokens: list[str] = []
+        self.private_turns: list[dict] = []   # never written to disk
+        self.opus = W.has_opus()
         self.lock = threading.Lock()
         self.lan_server: ThreadingHTTPServer | None = None
         self.quit_event = threading.Event()
@@ -143,6 +145,7 @@ class App:
         user = self.settings["user"] or ""
         return {
             "platform": "android" if tiers.is_android() else sys.platform,
+            "opus": self.opus,
             "ram_gb": round(ram, 1),
             "recommended": max(tiers.recommend(ram), "nano", key=lambda t: tiers.ORDER.index(t)),
             "tiers": [{"name": n, "model": tiers.TIERS[n]["model"], "file_gb": tiers.TIERS[n]["file_gb"],
@@ -298,34 +301,43 @@ class App:
             v = Vault.open(user, passphrase)
         else:
             v = Vault.create(user, passphrase)
-        self.vault, self.last_tokens = v, []
+        self.vault, self.last_tokens, self.private_turns = v, [], []
         self.settings.update(user=user)
         return self.status()
 
     def lock_vault(self) -> dict:
-        self.vault, self.engine, self.last_tokens = None, None, []
+        self.vault, self.engine, self.last_tokens, self.private_turns = None, None, [], []
         return self.status()
+
+    def end_private(self) -> dict:
+        self.private_turns = []
+        return {}
 
     def _need_vault(self) -> Vault:
         if not self.vault:
             raise VaultError("Unlock your vault first.")
         return self.vault
 
-    def chat(self, prompt: str, on_token, *, freeze=False, tone_pass="") -> dict:
+    def chat(self, prompt: str, on_token, *, private=False, freeze=False, tone_pass="", fmt="wav") -> dict:
         v = self._need_vault()
+        if private and freeze:
+            raise ValueError("Private chat saves nothing. Turn it off to freeze this prompt to a file.")
+        if not private:
+            self.end_private()
         eng = Engine(v, self.router())
         result = {}
         if freeze:
             try:
-                saved = freeze_prompt(prompt, tone_pass, self.home / "prompt-waves")
+                saved = freeze_prompt(prompt, tone_pass, self.home / "prompt-waves", fmt)
             except Exception as e:
-                raise ValueError(f"Prompt not sent. Could not freeze WAV: {friendly(e)}") from e
+                raise ValueError(f"Prompt not sent. Could not freeze it: {friendly(e)}") from e
             if self.vault is not v or self.quit_event.is_set():
-                raise VaultError("Vault changed or closed during the hold. WAV saved, prompt not sent.")
-            result["prompt_wav"] = str(saved)
-        rep = eng.ask(prompt, on_token=on_token, max_tokens=700)
-        self.last_tokens = rep.tokens
-        return {**result, "route": rep.route, "learned": rep.learned, "forgot": rep.forgot}
+                raise VaultError("Vault changed or closed during the hold. File saved, prompt not sent.")
+            result["prompt_file"] = str(saved)
+        rep = eng.ask(prompt, on_token=on_token, private=self.private_turns if private else None, max_tokens=700)
+        if self.vault is v:   # locking mid-answer already cleared this
+            self.last_tokens = rep.tokens
+        return {**result, "route": rep.route, "private": bool(private), "learned": rep.learned, "forgot": rep.forgot}
 
     def facts(self) -> dict:
         return {"facts": [{"id": f["id"], "text": f["text"]} for f in self._need_vault().facts]}
@@ -345,8 +357,6 @@ class App:
         if mode == "music":
             pcm = W.music_tokens(self.last_tokens)
         elif mode == "locked":
-            if len(passphrase) < 8:
-                raise ValueError("Use a tone passphrase of at least 8 characters.")
             pcm = W.encode_bytes(S.seal_with_passphrase(self.last_tokens, passphrase))
         else:
             pcm = W.encode_tokens(self.last_tokens)
@@ -354,7 +364,7 @@ class App:
 
     def decode(self, wav_b64: str, passphrase: str = "") -> dict:
         import io
-        pcm, rate = W.read_wav(io.BytesIO(base64.b64decode(wav_b64)))
+        pcm, rate = W.read_audio(io.BytesIO(base64.b64decode(wav_b64)))
         cfg = W.config_for_rate(rate)
         try:
             blob = W.decode_bytes(pcm, cfg)
@@ -399,6 +409,8 @@ CALLS = {
     "setup": lambda app, a: app.setup(a.get("tier", "")),
     "unlock": lambda app, a: app.unlock(a.get("user", ""), a.get("pass", "")),
     "lock": lambda app, a: app.lock_vault(),
+    "end_private": lambda app, a: app.end_private(),
+    "new_tone_pass": lambda app, a: {"pass": S.new_passphrase()},
     "facts": lambda app, a: app.facts(),
     "teach": lambda app, a: app.teach(a.get("text", "")),
     "forget": lambda app, a: app.forget(a.get("text", "")),
@@ -488,7 +500,8 @@ def make_handler(app: App):
                 self.wfile.flush()
             try:
                 done = app.chat(args.get("prompt", ""), on_token=lambda t: line({"t": t}),
-                                freeze=args.get("freeze", False), tone_pass=args.get("tone_pass", ""))
+                                private=args.get("private", False), freeze=args.get("freeze", False),
+                                tone_pass=args.get("tone_pass", ""), fmt=args.get("format", "wav"))
                 line({"done": True, **done})
             except Exception as e:
                 line({"error": friendly(e)})
@@ -594,7 +607,7 @@ def main(argv=None) -> None:
                 ok_exe = subprocess.run([exe, "--version"], capture_output=True, timeout=60, creationflags=flags).returncode == 0
             except (OSError, subprocess.SubprocessError):
                 pass
-        Path(a.selftest).write_text(json.dumps({"ui": ui_path().exists(), "llama_server": exe, "llama_server_runs": ok_exe,
+        Path(a.selftest).write_text(json.dumps({"ui": ui_path().exists(), "llama_server": exe, "llama_server_runs": ok_exe, "opus": W.has_opus(),
                                                 "ram_gb": round(tiers.total_ram_gb(), 1)}))
         return
     url = f"http://127.0.0.1:{a.port}/"
