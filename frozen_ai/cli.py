@@ -72,8 +72,14 @@ def cmd_forget(a):
 
 def cmd_chat(a):
     from .engine import Engine
+    from .freeze import freeze_prompt
     v = Vault.open_or_create(_user(a), _pass())
     eng = Engine(v, _router(a))
+    if a.freeze_prompt:
+        print("Freeze prompts: use a separate tone passphrase to protect the saved WAVs.")
+        tone_pass = _wave_pass(confirm=True)
+        if len(tone_pass) < 8:
+            sys.exit("Use a tone passphrase of at least 8 characters.")
     print("Frozen AI. Type 'remember: ...' to teach it, 'forget: ...' to remove a note, Ctrl-D to quit.")
     n = 0
     while True:
@@ -84,6 +90,17 @@ def cmd_chat(a):
             return
         if not prompt:
             continue
+        if a.freeze_prompt:
+            print("Freezing prompt for at least 8 seconds. Ctrl-C cancels this send.", flush=True)
+            try:
+                saved = freeze_prompt(prompt, tone_pass, Path(a.wave_dir))
+            except KeyboardInterrupt:
+                print("\nCancelled. Prompt not sent.")
+                continue
+            except Exception as e:
+                print(f"Prompt not sent: {e}")
+                continue
+            print(f"Verified locked prompt: {saved}")
         print("ai > ", end="", flush=True)
         try:
             rep = eng.ask(prompt, on_token=lambda t: print(t, end="", flush=True), max_tokens=a.max_tokens)
@@ -472,6 +489,8 @@ def main(argv=None):
         s.add_argument("--prefer", choices=["auto", "local", "upstream"], default="auto")
         if name == "chat":
             s.add_argument("--max-tokens", type=int, default=512)
+            s.add_argument("--freeze-prompt", action="store_true",
+                           help="hold each prompt at least 8 seconds and verify a locked WAV before sending")
             s.add_argument("--wave", choices=["data", "music", "sealed"])
             s.add_argument("--channel", help="paired channel for --wave sealed")
             s.add_argument("--wave-dir", default="frozen-waves")
