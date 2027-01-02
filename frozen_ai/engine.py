@@ -32,7 +32,7 @@ class Engine:
         self.vault, self.router = vault, router
         self.recall_k, self.history_n = recall_k, history_n
 
-    def build_messages(self, prompt: str) -> list[dict]:
+    def build_messages(self, prompt: str, private: list[dict] | None = None) -> list[dict]:
         notes = self.vault.recall(prompt, k=self.recall_k)
         fact_lines = [f"- {f['text']}" for f in self.vault.facts[-20:]]
         recalled = [f"- {n['text']}" for n in notes if n["kind"] == "turn"]
@@ -41,18 +41,21 @@ class Engine:
             sys += "\n\nWhat this user taught you:\n" + "\n".join(fact_lines)
         if recalled:
             sys += "\n\nRelated past conversation:\n" + "\n".join(recalled)
-        return [{"role": "system", "content": sys}, *self.vault.recent(self.history_n),
+        recent = self.vault.recent(self.history_n) if private is None else private[-self.history_n:]
+        return [{"role": "system", "content": sys}, *recent,
                 {"role": "user", "content": prompt}]
 
-    def ask(self, prompt: str, on_token: Callable[[str], None] | None = None, **kw) -> Reply:
+    def ask(self, prompt: str, on_token: Callable[[str], None] | None = None,
+            private: list[dict] | None = None, **kw) -> Reply:
+        """With `private`, turns go in that in-memory list and the vault is only read."""
         learned, forgot = None, 0
-        m = _REMEMBER.match(prompt)
+        m = _REMEMBER.match(prompt) if private is None else None
         if m:
             learned = self.vault.teach(m.group(1).strip().rstrip("."))["text"]
-        m = _FORGET.match(prompt)
+        m = _FORGET.match(prompt) if private is None else None
         if m:
             forgot = self.vault.forget(m.group(1).strip().rstrip("."))
-        messages = self.build_messages(prompt)
+        messages = self.build_messages(prompt, private)
         route, stream = self.router.stream(messages, prompt, **kw)
         tokens = []
         for piece in stream:
@@ -60,6 +63,10 @@ class Engine:
             if on_token:
                 on_token(piece)
         text = "".join(tokens)
-        self.vault.add_turn("user", prompt)
-        self.vault.add_turn("assistant", text)
+        if private is None:
+            self.vault.add_turn("user", prompt)
+            self.vault.add_turn("assistant", text)
+        else:
+            private += [{"role": "user", "content": prompt}, {"role": "assistant", "content": text}]
+            del private[:-self.history_n]
         return Reply(text=text, tokens=tokens, route=route, learned=learned, forgot=forgot)

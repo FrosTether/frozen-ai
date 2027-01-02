@@ -73,9 +73,10 @@ source .venv/bin/activate && frozen init && frozen chat
 | `frozen init [--light]` | create your encrypted vault (`--light` unlocks faster on old phones) |
 | `frozen teach TEXT` / `facts` / `recall QUERY` / `forget TEXT` / `forget --all` | manage what it knows about you |
 | `frozen chat [--upstream URL] [--wave data\|music]` | chat; saves each reply as a WAV with `--wave` |
-| `frozen chat --freeze-prompt [--wave-dir DIR]` | hold each prompt at least 8 seconds and verify an encrypted WAV before sending |
+| `frozen chat --private` | chat without saving history, notes or prompt files |
+| `frozen chat --freeze-prompt [--freeze-format opus] [--wave-dir DIR]` | hold each prompt at least 8 seconds and verify an encrypted sound file before sending |
 | `frozen serve [--port 8723]` | local OpenAI-compatible API with per-user memory |
-| `frozen wave encode --text "..."` / `frozen wave decode file.wav` | tones to and from text |
+| `frozen wave encode --text "..."` / `frozen wave decode FILE` | tones to and from text |
 | `frozen key mine` / `key join NAME their.fzpk` / `key accept NAME hello.fzkx` / `key list` | pair two devices for encrypted tones |
 | `frozen wave encode --text "..." --seal-channel NAME` (or `--seal-pass`) | encrypt, then turn into tones |
 | `frozen wave encode --send-file their.fzpk --fast` / `wave decode x.wav --raw-out f` | send a key or handshake by sound (about 50 s) |
@@ -85,13 +86,41 @@ source .venv/bin/activate && frozen init && frozen chat
 | `frozen pin MODEL` / `frozen verify MODEL` | freeze a model file and check it later |
 | `frozen export out.jsonl` | your own data, for `scripts/train_lora.py` |
 
+### Private chat
+
+Check **Private: don't save this chat** in desktop Chat, or run
+`frozen chat --private`. Frozen AI keeps the last few turns in memory so you can
+ask follow-ups, and drops them when you turn Private off, lock the vault or quit.
+It still reads your saved notes to answer, but adds and removes nothing:
+`remember:` and `forget:` have no effect. Freezing is off, and a reply is saved
+as sound only if you press a save button.
+
+Private covers what Frozen AI saves. The model still sees the question, and a
+question routed to another PC crosses your network, unencrypted unless that
+address uses HTTPS. Other software can keep its own copies, such as a model
+server set to log prompts, a terminal's scrollback or system swap. Android and
+the OpenAI-compatible server don't have this mode yet.
+
 ### Freeze a prompt before sending
 
-In desktop Chat, check **Freeze to a locked WAV first (8s)**, enter a separate
-tone passphrase (at least 8 characters), and choose **Freeze & send**. The app
-clears the passphrase field when you send. The CLI asks once per session;
-Ctrl-C during the hold cancels that prompt. Normal chat, Android and the
+This saves an extra encrypted copy of the prompt, so use Private chat instead if
+you want less kept. In desktop Chat, check **Freeze to a locked file first (8s)**,
+enter a tone passphrase or press **Make a strong one**, and choose **Freeze &
+send**. The page keeps the passphrase until you turn Freeze off or lock the
+vault. The CLI asks once per session (leave it blank to have one made); Ctrl-C
+during the hold cancels that prompt. Normal chat, Android and the
 OpenAI-compatible server don't enable this hold.
+
+New locked tones need a passphrase of at least 16 characters with at least 8
+different ones. Files locked under the old 8-character rule still open. The
+encryption is AES-256, so a guessable passphrase is the weak point; a generated
+one has about 138 random bits. It isn't stored anywhere: lose it and the file
+can't be opened.
+
+**Smaller Opus file** (`--freeze-format opus`) is about 14 times smaller than
+WAV. It changes the size, not the security. Opus is lossy, so the check below
+matters: a file that doesn't decode to the exact prompt stops the send. The
+Windows app includes Opus; elsewhere `pip install -e ".[opus]"` adds it.
 
 Only the current question is encoded, not the conversation or recalled notes.
 The hold includes encoding time. After at least eight seconds Frozen AI reads
@@ -102,7 +131,7 @@ to 1,024 UTF-8 bytes in this mode because the audio expands in memory.
 
 Desktop files go in `$FROZEN_HOME/prompt-waves` (default
 `~/.frozen-ai/prompt-waves`); the CLI defaults to `./frozen-waves`. Open a
-`prompt-*.wav` with **Read tones** or `frozen wave decode PATH` and the tone
+`prompt-*` file with **Read tones** or `frozen wave decode PATH` and the tone
 passphrase. These encrypted files are separate from the vault: they remain
 even if the model is offline or you clear your history. Delete them separately.
 

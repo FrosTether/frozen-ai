@@ -27,7 +27,7 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - run: pip install -e .
+      - run: pip install -e ".[opus]"
       - name: Python tests
         run: bash packaging/ci-run.sh "Python tests" python -m unittest discover -s tests -v
 
@@ -63,7 +63,7 @@ jobs:
 
       - name: Build FrozenAI.exe
         run: |
-          pip install . pyinstaller pillow
+          pip install ".[opus]" pyinstaller pillow
           python packaging/make_icon.py build/icon.ico
           bash packaging/ci-run.sh "PyInstaller" pyinstaller --noconfirm --clean --windowed --name FrozenAI \
             --icon build/icon.ico --add-data "frozen_ai/ui;frozen_ai/ui" \
@@ -78,7 +78,7 @@ jobs:
           python - <<'PY'
           import json, sys
           r = json.load(open("selftest.json"))
-          bad = [k for k in ("ui", "llama_server", "llama_server_runs") if not r.get(k)]
+          bad = [k for k in ("ui", "llama_server", "llama_server_runs", "opus") if not r.get(k)]
           if bad:
               print(f"::error title=Windows app check::these parts are missing or broken: {bad} ({r})")
               sys.exit(1)

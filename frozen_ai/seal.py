@@ -36,6 +36,7 @@ MODE_PASS = 1
 MODE_CHANNEL = 2
 PUB_MAGIC = b"FZPK1"
 KX_MAGIC = b"FZKX1"
+PASS_ALPHABET = "abcdefghjkmnpqrstuvwxyz23456789"  # no look-alikes
 
 
 class SealError(Exception):
@@ -79,7 +80,20 @@ def is_sealed(blob: bytes) -> bool:
 
 
 # ------------------------------------------------------------ sealing
+def check_new_passphrase(passphrase: str) -> None:
+    """A saved file can be guessed at offline forever, so new ones need more than
+    a short password. Opening older files isn't affected."""
+    if not isinstance(passphrase, str) or len(passphrase) < 16 or len(set(passphrase)) < 8:
+        raise SealError("Use a tone passphrase of at least 16 characters, with at least 8 different ones.")
+
+
+def new_passphrase() -> str:
+    """28 random characters, about 138 bits."""
+    return "-".join("".join(secrets.choice(PASS_ALPHABET) for _ in range(4)) for _ in range(7))
+
+
 def seal_with_passphrase(tokens: list[str], passphrase: str, n_log2: int = 14) -> bytes:
+    check_new_passphrase(passphrase)
     salt, nonce = secrets.token_bytes(16), secrets.token_bytes(12)
     key = Scrypt(salt=salt, length=32, n=2 ** n_log2, r=8, p=1).derive(passphrase.encode("utf-8"))
     header = MAGIC + bytes([MODE_PASS, n_log2]) + salt + nonce

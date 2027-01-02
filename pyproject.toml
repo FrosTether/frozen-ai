@@ -14,6 +14,7 @@ dependencies = ["cryptography>=47"]
 
 [project.optional-dependencies]
 fast = ["numpy"]
+opus = ["soundfile>=0.13"]
 train = ["torch", "transformers", "peft", "trl", "datasets"]
 
 [project.scripts]
